@@ -15,7 +15,7 @@ device.name2=RE58B2L1
 device.name3=RMX3300
 device.name4=RMX3301
 device.name5=ferrari
-supported.versions=12-16
+supported.versions=12-17
 supported.patchlevels=
 supported.vendorpatchlevels=
 '; } # end properties
