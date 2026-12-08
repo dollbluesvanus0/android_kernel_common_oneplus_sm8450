@@ -1,12 +1,89 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/fs.h>
 #include <linux/init.h>
+#include <linux/kernel.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
+#include <linux/string.h>
+
+#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+struct cmdline_spoof_rule {
+	const char *prefix;
+	size_t prefix_len;
+	const char *replacement;
+};
+
+static const struct cmdline_spoof_rule cmdline_spoof_rules[] = {
+	{
+		.prefix = "androidboot.verifiedbootstate=",
+		.prefix_len = sizeof("androidboot.verifiedbootstate=") - 1,
+		.replacement = "androidboot.verifiedbootstate=green",
+	},
+	{
+		.prefix = "androidboot.vbmeta.device_state=",
+		.prefix_len = sizeof("androidboot.vbmeta.device_state=") - 1,
+		.replacement = "androidboot.vbmeta.device_state=locked",
+	},
+	{
+		.prefix = "androidboot.flash.locked=",
+		.prefix_len = sizeof("androidboot.flash.locked=") - 1,
+		.replacement = "androidboot.flash.locked=1",
+	},
+	{
+		.prefix = "androidboot.veritymode=",
+		.prefix_len = sizeof("androidboot.veritymode=") - 1,
+		.replacement = "androidboot.veritymode=enforcing",
+	},
+	{
+		.prefix = "androidboot.warranty_bit=",
+		.prefix_len = sizeof("androidboot.warranty_bit=") - 1,
+		.replacement = "androidboot.warranty_bit=0",
+	},
+};
+
+static const char *find_cmdline_replacement(const char *tok, size_t tok_len)
+{
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(cmdline_spoof_rules); i++) {
+		if (tok_len >= cmdline_spoof_rules[i].prefix_len &&
+		    !strncmp(tok, cmdline_spoof_rules[i].prefix,
+			     cmdline_spoof_rules[i].prefix_len))
+			return cmdline_spoof_rules[i].replacement;
+	}
+	return NULL;
+}
+#endif
 
 static int cmdline_proc_show(struct seq_file *m, void *v)
 {
+#ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+	const char *p = saved_command_line;
+
+	while (*p) {
+		const char *tok;
+		const char *rep;
+		size_t tok_len;
+
+		while (*p == ' ' || *p == '\t')
+			seq_putc(m, *p++);
+		if (!*p)
+			break;
+
+		tok = p;
+		while (*p && *p != ' ' && *p != '\t')
+			p++;
+		tok_len = p - tok;
+
+		rep = find_cmdline_replacement(tok, tok_len);
+		if (rep)
+			seq_puts(m, rep);
+		else
+			seq_write(m, tok, tok_len);
+	}
+#else
 	seq_puts(m, saved_command_line);
+#endif
 	seq_putc(m, '\n');
 	return 0;
 }
