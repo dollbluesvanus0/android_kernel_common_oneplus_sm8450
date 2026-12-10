@@ -22,3 +22,24 @@ Contact:	Sergey Senozhatsky <sergey.senozhatsky@gmail.com>
 Description:
 		WO attribute. Remove a specific /dev/zramX device, where X
 		is a device_id provided by user.
+
+What:		/sys/block/zram<id>/recomp_algorithm
+Date:		December 2026
+Contact:	linux-mm@kvack.org
+Description:
+		RW attribute available with CONFIG_ZRAM_MULTI_COMP. Reading
+		lists available secondary compressors and marks the selected
+		one in brackets. Writing selects an algorithm by name before
+		device initialization. The initial algorithm is zstd.
+
+What:		/sys/block/zram<id>/recompress
+Date:		December 2026
+Contact:	linux-mm@kvack.org
+Description:
+		WO attribute available with CONFIG_ZRAM_MULTI_COMP. A decimal
+		value from 1 to 4096 requests a bounded scan of that many slots
+		from a persistent cursor. Eligible idle pages are recompressed
+		using the secondary compressor if their compressed size shrinks.
+		The cursor wraps at the end of the device and resets on device
+		reset. Concurrent recompression requests return EBUSY. Work
+		completed before an allocation error remains valid.

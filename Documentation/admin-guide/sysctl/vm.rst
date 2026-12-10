@@ -769,9 +769,12 @@ It is a logarithmic value - setting it to zero means "1 page", setting
 it to 1 means "2 pages", setting it to 2 means "4 pages", etc.
 Zero disables swap readahead completely.
 
-The default value is three (eight pages at a time).  There may be some
-small benefits in tuning this to a different value if your workload is
-swap-intensive.
+The initial value is selected by CONFIG_SWAP_DEFAULT_PAGE_CLUSTER, which
+defaults to three (eight pages at a time). Systems with less than 16 MiB
+of RAM cap the initial value at two. The arm64 GKI configuration uses zero
+to avoid speculative decompression when using RAM-backed swap such as
+zram. This setting applies to all swap devices, including disk-backed swap.
+Userspace can override the initial value through this sysctl.
 
 Lower values mean lower latencies for initial faults, but at the same time
 extra faults and I/O delays for following faults if they would have been part of

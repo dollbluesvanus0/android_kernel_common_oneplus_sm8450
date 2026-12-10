@@ -896,6 +896,44 @@ config ARCH_HAS_HUGEPD
 config MAPPING_DIRTY_HELPERS
         bool
 
+# multi-gen LRU {
+config LRU_GEN
+	bool "Multi-Gen LRU"
+	depends on MMU && !CONT_PTE_HUGEPAGE
+	# make sure page->flags has enough spare bits
+	depends on 64BIT || !SPARSEMEM || SPARSEMEM_VMEMMAP
+	help
+	  A high performance LRU implementation to overcommit memory. See
+	  Documentation/admin-guide/mm/multigen_lru.rst for details.
+
+	  Enabling this changes the memory-management structure layouts in
+	  this Android 12 tree. Vendor modules must be rebuilt with the same
+	  configuration. The OnePlus contiguous-PTE hugepage implementation
+	  must be disabled before this option can be selected.
+
+config LRU_GEN_ENABLED
+	bool "Enable by default"
+	depends on LRU_GEN
+	help
+	  This option enables the multi-gen LRU by default.
+	  Its core and page-table scanning capabilities can still be controlled
+	  through /sys/kernel/mm/lru_gen/enabled at runtime. Disable this option
+	  to boot with the classic LRU and enable the multi-gen LRU explicitly
+	  after userspace has initialized. Vendor modules must match the kernel
+	  configuration regardless of the initial runtime state.
+
+config LRU_GEN_STATS
+	bool "Full stats for debugging"
+	depends on LRU_GEN
+	help
+	  Do not enable this option unless you plan to look at historical stats
+	  from evicted generations for debugging purpose.
+
+	  This option has a per-memcg and per-node memory overhead.
+	  The debugfs interface exposes the additional historical counters.
+	  Leave it disabled for the normal daily-use configuration.
+# }
+
 source "mm/damon/Kconfig"
 
 config CONT_PTE_HUGEPAGE

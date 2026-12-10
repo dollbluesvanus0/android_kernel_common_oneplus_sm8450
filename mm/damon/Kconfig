@@ -85,4 +85,16 @@ config DAMON_RECLAIM
 	  reclamation under light memory pressure, while the traditional page
 	  scanning-based reclamation is used for heavy pressure.
 
+config DAMON_RECLAIM_DEFAULT_ENABLED
+	bool "Enable DAMON_RECLAIM at boot"
+	depends on DAMON_RECLAIM
+	help
+	  Start pressure-gated reclamation at boot using the configured
+	  time and size quotas. The initial limits are 5 ms and 64 MiB per
+	  five seconds. Monitoring activates below 10 percent free RAM and
+	  pauses above 20 percent or below 5 percent free RAM.
+
+	  The damon_reclaim.enabled boot parameter or module parameter can
+	  override this default. If unsure, say N.
+
 endmenu
