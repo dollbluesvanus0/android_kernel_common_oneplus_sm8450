@@ -353,12 +353,22 @@ jobs:
             fi
           done
 
-          grep -q '^CONFIG_SWAP_DEFAULT_PAGE_CLUSTER=0$' out/.config
-          grep -q '^CONFIG_CPU_FREQ_GOV_SCHEDUTIL_UP_RATE_LIMIT_US=1000$' out/.config
-          grep -q '^CONFIG_CPU_FREQ_GOV_SCHEDUTIL_DOWN_RATE_LIMIT_US=10000$' out/.config
-          grep -q '^CONFIG_ZRAM=m$' out/.config
-          grep -q '^CONFIG_ZSMALLOC=m$' out/.config
-          grep -q '^# CONFIG_LRU_GEN is not set$' out/.config
+          for expected in \
+            SWAP_DEFAULT_PAGE_CLUSTER=0 \
+            CPU_FREQ_GOV_SCHEDUTIL_UP_RATE_LIMIT_US=1000 \
+            CPU_FREQ_GOV_SCHEDUTIL_DOWN_RATE_LIMIT_US=10000 \
+            ZRAM=m ZSMALLOC=m; do
+            if ! grep -Fxq "CONFIG_${expected}" out/.config; then
+              echo "ERROR: Missing expected CONFIG_${expected} in out/.config"
+              exit 1
+            fi
+          done
+
+          # Kconfig can omit disabled symbols whose dependencies are unmet.
+          if grep -Eq '^CONFIG_LRU_GEN=[ym]$' out/.config; then
+            echo "ERROR: CONFIG_LRU_GEN must be disabled for the stock vendor-module GKI build"
+            exit 1
+          fi
 
           for sym in \
             INIT_ON_ALLOC_DEFAULT_ON \
