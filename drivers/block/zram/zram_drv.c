@@ -295,7 +295,8 @@ static ssize_t idle_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t len)
 {
 	struct zram *zram = dev_to_zram(dev);
-	unsigned long nr_pages, index;
+	unsigned long nr_pages = zram->disksize >> PAGE_SHIFT;
+	int index;
 
 	if (!sysfs_streq(buf, "all"))
 		return -EINVAL;
@@ -306,7 +307,6 @@ static ssize_t idle_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	nr_pages = zram->disksize >> PAGE_SHIFT;
 	for (index = 0; index < nr_pages; index++) {
 		/*
 		 * Do not mark ZRAM_UNDER_WB slot as ZRAM_IDLE to close race.
@@ -317,7 +317,6 @@ static ssize_t idle_store(struct device *dev,
 				!zram_test_flag(zram, index, ZRAM_UNDER_WB))
 			zram_set_flag(zram, index, ZRAM_IDLE);
 		zram_slot_unlock(zram, index);
-		cond_resched();
 	}
 
 	up_read(&zram->init_lock);
@@ -1202,9 +1201,6 @@ static void zram_free_page(struct zram *zram, size_t index)
 #ifdef CONFIG_ZRAM_MEMORY_TRACKING
 	zram->table[index].ac_time = 0;
 #endif
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	zram_clear_flag(zram, index, ZRAM_RECOMP);
-#endif
 	if (zram_test_flag(zram, index, ZRAM_IDLE))
 		zram_clear_flag(zram, index, ZRAM_IDLE);
 
@@ -1249,7 +1245,6 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 				struct bio *bio, bool partial_io)
 {
 	struct zcomp_strm *zstrm;
-	struct zcomp *comp = zram->comp;
 	unsigned long handle;
 	unsigned int size;
 	void *src, *dst;
@@ -1284,12 +1279,8 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 
 	size = zram_get_obj_size(zram, index);
 
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	if (zram_test_flag(zram, index, ZRAM_RECOMP))
-		comp = zram->recomp;
-#endif
 	if (size != PAGE_SIZE)
-		zstrm = zcomp_stream_get(comp);
+		zstrm = zcomp_stream_get(zram->comp);
 
 	src = zs_map_object(zram->mem_pool, handle, ZS_MM_RO);
 	if (size == PAGE_SIZE) {
@@ -1301,7 +1292,7 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
 		dst = kmap_atomic(page);
 		ret = zcomp_decompress(zstrm, src, size, dst);
 		kunmap_atomic(dst);
-		zcomp_stream_put(comp);
+		zcomp_stream_put(zram->comp);
 	}
 	zs_unmap_object(zram->mem_pool, handle);
 	zram_slot_unlock(zram, index);
@@ -1345,167 +1336,6 @@ out:
 
 	return ret;
 }
-
-#ifdef CONFIG_ZRAM_MULTI_COMP
-static ssize_t recomp_algorithm_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct zram *zram = dev_to_zram(dev);
-	ssize_t ret;
-
-	down_read(&zram->init_lock);
-	ret = zcomp_available_show(zram->secondary_compressor, buf);
-	up_read(&zram->init_lock);
-	return ret;
-}
-
-static ssize_t recomp_algorithm_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t count)
-{
-	struct zram *zram = dev_to_zram(dev);
-	char compressor[CRYPTO_MAX_ALG_NAME];
-	ssize_t ret = count;
-
-	if (!count || count >= sizeof(compressor))
-		return -EINVAL;
-	memcpy(compressor, buf, count);
-	compressor[count] = '\0';
-	strim(compressor);
-	if (!zcomp_available_algorithm(compressor))
-		return -EINVAL;
-
-	down_write(&zram->init_lock);
-	if (init_done(zram))
-		ret = -EBUSY;
-	else
-		strscpy(zram->secondary_compressor, compressor,
-			sizeof(zram->secondary_compressor));
-	up_write(&zram->init_lock);
-	return ret;
-}
-
-/* The caller holds the slot lock and provides a page-sized scratch buffer. */
-static int zram_recompress_slot(struct zram *zram, u32 index, void *buffer)
-{
-	struct zcomp_strm *zstrm;
-	unsigned long handle, new_handle;
-	unsigned int size, comp_len;
-	void *src, *dst;
-	int ret = 0;
-
-	if (!zram_test_flag(zram, index, ZRAM_IDLE) ||
-	    zram_test_flag(zram, index, ZRAM_RECOMP) ||
-	    zram_test_flag(zram, index, ZRAM_SAME) ||
-	    zram_test_flag(zram, index, ZRAM_WB) ||
-	    zram_test_flag(zram, index, ZRAM_UNDER_WB))
-		return 0;
-
-	handle = zram_get_handle(zram, index);
-	if (!handle)
-		return 0;
-
-	size = zram_get_obj_size(zram, index);
-	if (size != PAGE_SIZE)
-		zstrm = zcomp_stream_get(zram->comp);
-	src = zs_map_object(zram->mem_pool, handle, ZS_MM_RO);
-	if (size == PAGE_SIZE)
-		memcpy(buffer, src, PAGE_SIZE);
-	else
-		ret = zcomp_decompress(zstrm, src, size, buffer);
-	zs_unmap_object(zram->mem_pool, handle);
-	if (size != PAGE_SIZE)
-		zcomp_stream_put(zram->comp);
-	if (ret)
-		return ret;
-
-	zstrm = zcomp_stream_get(zram->recomp);
-	ret = zcomp_compress(zstrm, buffer, &comp_len);
-	if (ret || comp_len >= size || comp_len >= huge_class_size)
-		goto out_stream;
-
-	/* Allocation under the slot lock must not enter direct reclaim. */
-	new_handle = zs_malloc(zram->mem_pool, comp_len,
-			      GFP_NOWAIT | __GFP_NOWARN | __GFP_HIGHMEM |
-			      __GFP_MOVABLE);
-	if (!new_handle) {
-		ret = -ENOMEM;
-		goto out_stream;
-	}
-	update_used_max(zram, zs_get_total_pages(zram->mem_pool));
-	if (zram->limit_pages &&
-	    zs_get_total_pages(zram->mem_pool) > zram->limit_pages) {
-		zs_free(zram->mem_pool, new_handle);
-		ret = -ENOMEM;
-		goto out_stream;
-	}
-
-	dst = zs_map_object(zram->mem_pool, new_handle, ZS_MM_WO);
-	memcpy(dst, zstrm->buffer, comp_len);
-	zs_unmap_object(zram->mem_pool, new_handle);
-	zcomp_stream_put(zram->recomp);
-
-	/* Publish the new handle and compressor together under the slot lock. */
-	zram_set_handle(zram, index, new_handle);
-	zram_set_obj_size(zram, index, comp_len);
-	zram_set_flag(zram, index, ZRAM_RECOMP);
-	if (zram_test_flag(zram, index, ZRAM_HUGE)) {
-		zram_clear_flag(zram, index, ZRAM_HUGE);
-		atomic64_dec(&zram->stats.huge_pages);
-	}
-	atomic64_sub(size - comp_len, &zram->stats.compr_data_size);
-	zs_free(zram->mem_pool, handle);
-	return 0;
-
-out_stream:
-	zcomp_stream_put(zram->recomp);
-	return ret;
-}
-
-static ssize_t recompress_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t count)
-{
-	struct zram *zram = dev_to_zram(dev);
-	unsigned long nr_pages, max_pages, scanned, index;
-	void *buffer;
-	int ret;
-
-	if (kstrtoul(buf, 10, &max_pages) || !max_pages || max_pages > 4096)
-		return -EINVAL;
-
-	buffer = (void *)__get_free_page(GFP_NOIO);
-	if (!buffer)
-		return -ENOMEM;
-
-	down_read(&zram->init_lock);
-	ret = -EINVAL;
-	if (!init_done(zram))
-		goto out_unlock;
-	ret = -EBUSY;
-	if (!mutex_trylock(&zram->recomp_lock))
-		goto out_unlock;
-
-	nr_pages = zram->disksize >> PAGE_SHIFT;
-	max_pages = min(max_pages, nr_pages);
-	ret = 0;
-	for (scanned = 0; scanned < max_pages; scanned++) {
-		index = zram->recomp_cursor++;
-		if (zram->recomp_cursor == nr_pages)
-			zram->recomp_cursor = 0;
-		if (zram_slot_trylock(zram, index)) {
-			ret = zram_recompress_slot(zram, index, buffer);
-			zram_slot_unlock(zram, index);
-		}
-		if (ret)
-			break;
-		cond_resched();
-	}
-	mutex_unlock(&zram->recomp_lock);
-out_unlock:
-	up_read(&zram->init_lock);
-	free_page((unsigned long)buffer);
-	return ret ? ret : count;
-}
-#endif
 
 static int __zram_bvec_write(struct zram *zram, struct bio_vec *bvec,
 				u32 index, struct bio *bio)
@@ -1895,17 +1725,12 @@ static void zram_reset_device(struct zram *zram)
 	set_capacity(zram->disk, 0);
 	part_stat_set_all(&zram->disk->part0, 0);
 
+	up_write(&zram->init_lock);
 	/* I/O operation under all of CPU are done so let's free */
 	zram_meta_free(zram, disksize);
 	memset(&zram->stats, 0, sizeof(zram->stats));
 	zcomp_destroy(comp);
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	zcomp_destroy(zram->recomp);
-	zram->recomp = NULL;
-	zram->recomp_cursor = 0;
-#endif
 	reset_bdev(zram);
-	up_write(&zram->init_lock);
 }
 
 static ssize_t disksize_store(struct device *dev,
@@ -1942,16 +1767,6 @@ static ssize_t disksize_store(struct device *dev,
 	}
 
 	zram->comp = comp;
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	comp = zcomp_create(zram->secondary_compressor);
-	if (IS_ERR(comp)) {
-		err = PTR_ERR(comp);
-		zcomp_destroy(zram->comp);
-		zram->comp = NULL;
-		goto out_free_meta;
-	}
-	zram->recomp = comp;
-#endif
 	zram->disksize = disksize;
 	set_capacity(zram->disk, zram->disksize >> SECTOR_SHIFT);
 
@@ -2051,10 +1866,6 @@ static DEVICE_ATTR_WO(mem_used_max);
 static DEVICE_ATTR_WO(idle);
 static DEVICE_ATTR_RW(max_comp_streams);
 static DEVICE_ATTR_RW(comp_algorithm);
-#ifdef CONFIG_ZRAM_MULTI_COMP
-static DEVICE_ATTR_RW(recomp_algorithm);
-static DEVICE_ATTR_WO(recompress);
-#endif
 #ifdef CONFIG_ZRAM_WRITEBACK
 static DEVICE_ATTR_RW(backing_dev);
 static DEVICE_ATTR_WO(writeback);
@@ -2072,10 +1883,6 @@ static struct attribute *zram_disk_attrs[] = {
 	&dev_attr_idle.attr,
 	&dev_attr_max_comp_streams.attr,
 	&dev_attr_comp_algorithm.attr,
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	&dev_attr_recomp_algorithm.attr,
-	&dev_attr_recompress.attr,
-#endif
 #ifdef CONFIG_ZRAM_WRITEBACK
 	&dev_attr_backing_dev.attr,
 	&dev_attr_writeback.attr,
@@ -2120,11 +1927,6 @@ static int zram_add(void)
 	device_id = ret;
 
 	init_rwsem(&zram->init_lock);
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	mutex_init(&zram->recomp_lock);
-	strscpy(zram->secondary_compressor, "zstd",
-		sizeof(zram->secondary_compressor));
-#endif
 #ifdef CONFIG_ZRAM_WRITEBACK
 	spin_lock_init(&zram->wb_limit_lock);
 #endif

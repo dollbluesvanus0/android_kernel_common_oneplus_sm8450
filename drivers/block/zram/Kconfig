@@ -28,16 +28,6 @@ config ZRAM_WRITEBACK
 
 	 See Documentation/admin-guide/blockdev/zram.rst for more information.
 
-config ZRAM_MULTI_COMP
-	bool "Secondary compression of idle zram pages"
-	depends on ZRAM
-	select CRYPTO_ZSTD
-	help
-	  Allow idle pages to be recompressed using a secondary algorithm,
-	  initially zstd. The primary compressor still handles normal writes.
-	  Userspace marks pages idle and requests bounded recompression through
-	  sysfs. Each page records which compressor is required for reads.
-
 config ZRAM_MEMORY_TRACKING
 	bool "Track zRam block status"
 	depends on ZRAM && DEBUG_FS

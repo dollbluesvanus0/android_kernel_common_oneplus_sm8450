@@ -16,7 +16,6 @@
 #define _ZRAM_DRV_H_
 
 #include <linux/rwsem.h>
-#include <linux/mutex.h>
 #include <linux/zsmalloc.h>
 #include <linux/crypto.h>
 
@@ -51,9 +50,6 @@ enum zram_pageflags {
 	ZRAM_UNDER_WB,	/* page is under writeback */
 	ZRAM_HUGE,	/* Incompressible page */
 	ZRAM_IDLE,	/* not accessed page since last idle marking */
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	ZRAM_RECOMP,	/* page uses the secondary compressor */
-#endif
 
 	__NR_ZRAM_PAGEFLAGS,
 };
@@ -97,12 +93,6 @@ struct zram {
 	struct zram_table_entry *table;
 	struct zs_pool *mem_pool;
 	struct zcomp *comp;
-#ifdef CONFIG_ZRAM_MULTI_COMP
-	struct zcomp *recomp;
-	char secondary_compressor[CRYPTO_MAX_ALG_NAME];
-	struct mutex recomp_lock;
-	unsigned long recomp_cursor;
-#endif
 	struct gendisk *disk;
 	/* Prevent concurrent execution of device init */
 	struct rw_semaphore init_lock;

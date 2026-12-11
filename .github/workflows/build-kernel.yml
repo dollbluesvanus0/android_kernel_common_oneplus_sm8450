@@ -334,8 +334,6 @@ jobs:
 
           for sym in \
             WIREGUARD CFI_CLANG EXFAT_FS CRYPTO_ZSTD CRYPTO_LZ4 \
-            WQ_POWER_EFFICIENT_DEFAULT \
-            DAMON_RECLAIM ZRAM_MULTI_COMP ZRAM_WRITEBACK \
             DEBUG_LIST PAGE_OWNER KASAN_HW_TAGS SCHEDSTATS HZ_250 \
             NET_SCH_FQ NET_SCH_FQ_CODEL DEFAULT_FQ \
             TCP_CONG_BBR TCP_CONG_CUBIC DEFAULT_BBR \
@@ -352,28 +350,6 @@ jobs:
               exit 1
             fi
           done
-
-          for expected in \
-            SWAP_DEFAULT_PAGE_CLUSTER=0 \
-            CPU_FREQ_GOV_SCHEDUTIL_UP_RATE_LIMIT_US=1000 \
-            CPU_FREQ_GOV_SCHEDUTIL_DOWN_RATE_LIMIT_US=10000 \
-            ZRAM=m ZSMALLOC=m; do
-            if ! grep -Fxq "CONFIG_${expected}" out/.config; then
-              echo "ERROR: Missing expected CONFIG_${expected} in out/.config"
-              exit 1
-            fi
-          done
-
-          # Kconfig can omit disabled symbols whose dependencies are unmet.
-          if grep -Eq '^CONFIG_LRU_GEN=[ym]$' out/.config; then
-            echo "ERROR: CONFIG_LRU_GEN must be disabled for the stock vendor-module GKI build"
-            exit 1
-          fi
-
-          if grep -Eq '^CONFIG_DAMON_RECLAIM_DEFAULT_ENABLED=[ym]$' out/.config; then
-            echo "ERROR: Automatic DAMON_RECLAIM startup must be disabled in the default GKI build"
-            exit 1
-          fi
 
           for sym in \
             INIT_ON_ALLOC_DEFAULT_ON \
@@ -407,7 +383,7 @@ jobs:
             fi
           fi
 
-          TARGETS=(Image modules)
+          TARGETS=(Image)
           if [ "${BUILD_IMAGE_LZ4}" = "true" ]; then
             TARGETS+=(Image.lz4)
           fi
@@ -474,18 +450,6 @@ jobs:
           path: |
             kernel_platform/common/out/arch/arm64/boot/Image
             kernel_platform/common/out/arch/arm64/boot/Image.lz4
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Upload replacement ZRAM modules
-        uses: actions/upload-artifact@v4
-        with:
-          name: zram-modules-${{ steps.build.outputs.build_date }}
-          path: |
-            kernel_platform/common/out/drivers/block/zram/zram.ko
-            kernel_platform/common/out/mm/zsmalloc.ko
-            kernel_platform/common/out/Module.symvers
-            kernel_platform/common/out/include/config/kernel.release
           retention-days: 14
           if-no-files-found: error
 

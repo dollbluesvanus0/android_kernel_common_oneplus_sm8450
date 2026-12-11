@@ -371,21 +371,6 @@ config SWAP
 	  used to provide more virtual memory than the actual RAM present
 	  in your computer.  If unsure say Y.
 
-config SWAP_DEFAULT_PAGE_CLUSTER
-	int "Default swap readahead order" if SWAP
-	range 0 5
-	default 3
-	help
-	  Set the initial vm.page-cluster value. The value is logarithmic:
-	  zero disables swap readahead, one reads up to two pages, and three
-	  reads up to eight pages. Systems with less than 16 MiB of RAM cap
-	  the initial value at two.
-
-	  Zero can reduce unnecessary decompression and memory allocation
-	  when using RAM-backed swap such as zram. Disk-backed swap may
-	  benefit from readahead. Userspace can change vm.page-cluster at
-	  runtime regardless of this initial value. If unsure, use three.
-
 config SYSVIPC
 	bool "System V IPC"
 	help

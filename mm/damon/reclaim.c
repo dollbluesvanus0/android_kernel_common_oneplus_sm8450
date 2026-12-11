@@ -27,10 +27,7 @@
  * condition.  Refer to below descriptions for the watermarks parameter for
  * this.
  */
-static bool enabled __read_mostly =
-	IS_ENABLED(CONFIG_DAMON_RECLAIM_DEFAULT_ENABLED);
-static bool initialized;
-static bool running;
+static bool enabled __read_mostly;
 
 /*
  * Time threshold for cold memory regions identification in microseconds.
@@ -49,9 +46,9 @@ module_param(min_age, ulong, 0600);
  * used for limiting CPU consumption of DAMON_RECLAIM.  If the value is zero,
  * the limit is disabled.
  *
- * 5 ms by default.
+ * 10 ms by default.
  */
-static unsigned long quota_ms __read_mostly = 5;
+static unsigned long quota_ms __read_mostly = 10;
 module_param(quota_ms, ulong, 0600);
 
 /*
@@ -62,9 +59,9 @@ module_param(quota_ms, ulong, 0600);
  * tried.  This can be used for limiting consumption of CPU and IO.  If this
  * value is zero, the limit is disabled.
  *
- * 64 MiB by default.
+ * 128 MiB by default.
  */
-static unsigned long quota_sz __read_mostly = 64 * 1024 * 1024;
+static unsigned long quota_sz __read_mostly = 128 * 1024 * 1024;
 module_param(quota_sz, ulong, 0600);
 
 /*
@@ -75,9 +72,9 @@ module_param(quota_sz, ulong, 0600);
  * quota_ms milliseconds or quota_sz bytes within quota_reset_interval_ms
  * milliseconds.
  *
- * 5 seconds by default.
+ * 1 second by default.
  */
-static unsigned long quota_reset_interval_ms __read_mostly = 5000;
+static unsigned long quota_reset_interval_ms __read_mostly = 1000;
 module_param(quota_reset_interval_ms, ulong, 0600);
 
 /*
@@ -94,9 +91,9 @@ module_param(wmarks_interval, ulong, 0600);
  *
  * If free memory of the system in bytes per thousand bytes is higher than
  * this, DAMON_RECLAIM becomes inactive, so it does nothing but periodically
- * checks the watermarks.  200 (20%) by default.
+ * checks the watermarks.  500 (50%) by default.
  */
-static unsigned long wmarks_high __read_mostly = 200;
+static unsigned long wmarks_high __read_mostly = 500;
 module_param(wmarks_high, ulong, 0600);
 
 /*
@@ -104,9 +101,9 @@ module_param(wmarks_high, ulong, 0600);
  *
  * If free memory of the system in bytes per thousand bytes is between this and
  * the low watermark, DAMON_RECLAIM becomes active, so starts the monitoring
- * and the reclaiming.  100 (10%) by default.
+ * and the reclaiming.  400 (40%) by default.
  */
-static unsigned long wmarks_mid __read_mostly = 100;
+static unsigned long wmarks_mid __read_mostly = 400;
 module_param(wmarks_mid, ulong, 0600);
 
 /*
@@ -115,27 +112,27 @@ module_param(wmarks_mid, ulong, 0600);
  * If free memory of the system in bytes per thousand bytes is lower than this,
  * DAMON_RECLAIM becomes inactive, so it does nothing but periodically checks
  * the watermarks.  In the case, the system falls back to the LRU-based page
- * granularity reclamation logic.  50 (5%) by default.
+ * granularity reclamation logic.  200 (20%) by default.
  */
-static unsigned long wmarks_low __read_mostly = 50;
+static unsigned long wmarks_low __read_mostly = 200;
 module_param(wmarks_low, ulong, 0600);
 
 /*
  * Sampling interval for the monitoring in microseconds.
  *
  * The sampling interval of DAMON for the cold memory monitoring.  Please refer
- * to the DAMON documentation for more detail.  20 ms by default.
+ * to the DAMON documentation for more detail.  5 ms by default.
  */
-static unsigned long sample_interval __read_mostly = 20000;
+static unsigned long sample_interval __read_mostly = 5000;
 module_param(sample_interval, ulong, 0600);
 
 /*
  * Aggregation interval for the monitoring in microseconds.
  *
  * The aggregation interval of DAMON for the cold memory monitoring.  Please
- * refer to the DAMON documentation for more detail.  200 ms by default.
+ * refer to the DAMON documentation for more detail.  100 ms by default.
  */
-static unsigned long aggr_interval __read_mostly = 200000;
+static unsigned long aggr_interval __read_mostly = 100000;
 module_param(aggr_interval, ulong, 0600);
 
 /*
@@ -155,9 +152,9 @@ module_param(min_nr_regions, ulong, 0600);
  * The maximum number of monitoring regions of DAMON for the cold memory
  * monitoring.  This can be used to set upper-bound of the monitoring overhead.
  * However, setting this too low could result in bad monitoring quality.
- * Please refer to the DAMON documentation for more detail.  256 by default.
+ * Please refer to the DAMON documentation for more detail.  1000 by default.
  */
-static unsigned long max_nr_regions __read_mostly = 256;
+static unsigned long max_nr_regions __read_mostly = 1000;
 module_param(max_nr_regions, ulong, 0600);
 
 /*
@@ -292,20 +289,6 @@ static struct damos *damon_reclaim_new_scheme(void)
 	return scheme;
 }
 
-static int damon_reclaim_validate(void)
-{
-	if (!sample_interval || aggr_interval < sample_interval ||
-	    !quota_reset_interval_ms || !wmarks_interval ||
-	    wmarks_low > wmarks_mid || wmarks_mid > wmarks_high ||
-	    wmarks_high > 1000 || min_nr_regions < 3 ||
-	    min_nr_regions > max_nr_regions ||
-	    ((monitor_region_start || monitor_region_end) &&
-	     monitor_region_start >= monitor_region_end))
-		return -EINVAL;
-
-	return 0;
-}
-
 static int damon_reclaim_turn(bool on)
 {
 	struct damon_region *region;
@@ -318,10 +301,6 @@ static int damon_reclaim_turn(bool on)
 			kdamond_pid = -1;
 		return err;
 	}
-
-	err = damon_reclaim_validate();
-	if (err)
-		return err;
 
 	err = damon_set_attrs(ctx, sample_interval, aggr_interval, 0,
 			min_nr_regions, max_nr_regions);
@@ -363,45 +342,37 @@ free_region_out:
 	return err;
 }
 
+#define ENABLE_CHECK_INTERVAL_MS	1000
 static struct delayed_work damon_reclaim_timer;
 static void damon_reclaim_timer_fn(struct work_struct *work)
 {
+	static bool last_enabled;
 	bool now_enabled;
 
-	kernel_param_lock(THIS_MODULE);
 	now_enabled = enabled;
-	if (running != now_enabled) {
+	if (last_enabled != now_enabled) {
 		if (!damon_reclaim_turn(now_enabled))
-			running = now_enabled;
+			last_enabled = now_enabled;
 		else
-			enabled = running;
+			enabled = last_enabled;
 	}
-	kernel_param_unlock(THIS_MODULE);
+
+	if (enabled)
+		schedule_delayed_work(&damon_reclaim_timer,
+			msecs_to_jiffies(ENABLE_CHECK_INTERVAL_MS));
 }
 static DECLARE_DELAYED_WORK(damon_reclaim_timer, damon_reclaim_timer_fn);
 
 static int enabled_store(const char *val,
 		const struct kernel_param *kp)
 {
-	bool old = enabled;
 	int rc = param_set_bool(val, kp);
 
 	if (rc < 0)
 		return rc;
 
-	if (enabled && damon_reclaim_validate()) {
-		enabled = old;
-		return -EINVAL;
-	}
-
-	if (READ_ONCE(initialized) && running != enabled) {
-		rc = damon_reclaim_turn(enabled);
-		if (rc) {
-			enabled = old;
-			return rc;
-		}
-		running = enabled;
-	}
+	if (enabled)
+		schedule_delayed_work(&damon_reclaim_timer, 0);
 
 	return 0;
 }
@@ -413,7 +384,7 @@ static const struct kernel_param_ops enabled_param_ops = {
 
 module_param_cb(enabled, &enabled_param_ops, &enabled, 0600);
 MODULE_PARM_DESC(enabled,
-		"Enable or disable pressure-gated DAMON_RECLAIM");
+        "Enable or disable DAMON_RECLAIM (default: disabled)");
 
 static int damon_reclaim_after_aggregation(struct damon_ctx *c)
 {
@@ -447,7 +418,6 @@ static int __init damon_reclaim_init(void)
 	}
 	damon_add_target(ctx, target);
 
-	WRITE_ONCE(initialized, true);
 	schedule_delayed_work(&damon_reclaim_timer, 0);
 	return 0;
 }

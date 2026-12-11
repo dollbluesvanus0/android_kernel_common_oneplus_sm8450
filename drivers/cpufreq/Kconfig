@@ -210,26 +210,6 @@ config CPU_FREQ_GOV_SCHEDUTIL
 
 	  If in doubt, say N.
 
-config CPU_FREQ_GOV_SCHEDUTIL_UP_RATE_LIMIT_US
-	int "Initial schedutil upward rate limit in microseconds"
-	depends on CPU_FREQ_GOV_SCHEDUTIL
-	range 0 1000000
-	default 0
-	help
-	  Set the initial delay between frequency increases. Zero uses the
-	  driver's transition delay. The up_rate_limit_us sysfs attribute
-	  can override this value at runtime.
-
-config CPU_FREQ_GOV_SCHEDUTIL_DOWN_RATE_LIMIT_US
-	int "Initial schedutil downward rate limit in microseconds"
-	depends on CPU_FREQ_GOV_SCHEDUTIL
-	range 0 1000000
-	default 0
-	help
-	  Set the initial delay between frequency decreases. Zero uses the
-	  driver's transition delay. The down_rate_limit_us sysfs attribute
-	  can override this value at runtime.
-
 comment "CPU frequency scaling drivers"
 
 config CPUFREQ_DT

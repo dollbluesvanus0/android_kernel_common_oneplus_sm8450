@@ -417,26 +417,15 @@ is passed by the scheduler to the governor callback which causes the frequency
 to go up to the allowed maximum immediately and then draw back to the value
 returned by the above formula over time.
 
-This governor exposes the following tunables.
-
-``up_rate_limit_us``
-	Minimum time in microseconds between frequency increases. The arm64
-	GKI configuration initially uses 1000 microseconds. Other configurations
-	use the driver's transition delay unless configured otherwise.
-
-``down_rate_limit_us``
-	Minimum time in microseconds between frequency decreases. The arm64
-	GKI configuration initially uses 10000 microseconds. Policy limit
-	changes bypass both delays so thermal and frequency caps take effect
-	without waiting for a rate-limit window.
+This governor exposes only one tunable:
 
 ``rate_limit_us``
-	Reading returns the smaller of the two directional limits. Writing sets
-	both directional limits to the supplied value, allowing existing tuning
-	tools to configure the governor through the original interface.
+	Minimum time (in microseconds) that has to pass between two consecutive
+	runs of governor computations (default: 1000 times the scaling driver's
+	transition latency).
 
-Governor computations are rate-limited by the smaller directional delay.
-These tunables apply while the policy uses the schedutil governor.
+	The purpose of this tunable is to reduce the scheduler context overhead
+	of the governor which might be excessive without it.
 
 This governor generally is regarded as a replacement for the older `ondemand`_
 and `conservative`_ governors (described below), as it is simpler and more

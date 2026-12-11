@@ -31,8 +31,6 @@ the Linux memory management.
    idle_page_tracking
    ksm
    memory-hotplug
-   multigen_lru
-   sm8450-daily-use
    nommu-mmap
    numa_memory_policy
    numaperf
