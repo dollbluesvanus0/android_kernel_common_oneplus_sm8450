@@ -61,11 +61,6 @@ on:
         required: false
         default: true
         type: boolean
-      enable_susfs_log:
-        description: 'Enable SUSFS kernel dmesg logging (keep false for stealth/release builds)'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -174,7 +169,6 @@ jobs:
           KSU_REF: ${{ inputs.ksu_ref || '' }}
           ENABLE_SUSFS: ${{ (github.event_name == 'workflow_dispatch' && !inputs.enable_susfs) && 'false' || 'true' }}
           SUSFS_REF: ${{ inputs.susfs_ref || '784ac9e6' }}
-          ENABLE_SUSFS_LOG: ${{ (github.event_name == 'workflow_dispatch' && inputs.enable_susfs_log) && 'true' || 'false' }}
           LTO_MODE: ${{ inputs.lto || 'full' }}
           KERNEL_SUFFIX: ${{ inputs.kernel_suffix || '' }}
           BUILD_IMAGE_LZ4: ${{ inputs.build_image_lz4 || false }}
@@ -195,7 +189,7 @@ jobs:
           export ARCH=arm64
           export SUBARCH=arm64
           export KBUILD_BUILD_USER=android-build
-          export KBUILD_BUILD_HOST=abfarm-2004
+          export KBUILD_BUILD_HOST=github-actions
 
           # Save GKI KMI-compliant scmversion BEFORE KernelSU modifies drivers/Makefile & drivers/Kconfig
           # so -dirty is not appended to kernelrelease.
@@ -295,16 +289,12 @@ jobs:
                 -e KSU_SUSFS_SUS_MOUNT \
                 -e KSU_SUSFS_SUS_KSTAT \
                 -e KSU_SUSFS_SPOOF_UNAME \
+                -e KSU_SUSFS_ENABLE_LOG \
                 -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
                 -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
                 -e KSU_SUSFS_OPEN_REDIRECT \
                 -e KSU_SUSFS_SUS_MAP \
                 -e KSU_SUSFS_PRIORITY_UID_FILTER
-              if [ "${ENABLE_SUSFS_LOG}" = "true" ]; then
-                ./scripts/config --file out/.config -e KSU_SUSFS_ENABLE_LOG
-              else
-                ./scripts/config --file out/.config -d KSU_SUSFS_ENABLE_LOG
-              fi
             else
               ./scripts/config --file out/.config -d KSU_SUSFS
             fi
