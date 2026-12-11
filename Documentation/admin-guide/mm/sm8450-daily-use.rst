@@ -14,10 +14,14 @@ available through up_rate_limit_us and down_rate_limit_us.
 Pressure-gated DAMON reclamation
 -------------------------------
 
-CONFIG_DAMON_RECLAIM_DEFAULT_ENABLED starts DAMON_RECLAIM during boot.
-Monitoring activates below 10 percent free RAM and pauses above 20 percent
-or below 5 percent. Pages must remain cold for 120 seconds before becoming
-eligible. Each five-second quota window targets 5 milliseconds of
+The default GKI configuration leaves DAMON_RECLAIM disabled at boot. Its
+monitoring and reclaim parameters are available for explicit runtime
+activation after device validation. CONFIG_DAMON_RECLAIM_DEFAULT_ENABLED
+controls automatic startup in other configurations.
+
+When enabled, monitoring activates below 10 percent free RAM and pauses
+above 20 percent or below 5 percent. Pages must remain cold for 120 seconds
+before becoming eligible. Each five-second quota window targets 5 milliseconds of
 reclaim work and 64 MiB of attempted reclamation. Monitoring samples every
 20 ms and aggregates every 200 ms, using at most 256 regions.
 

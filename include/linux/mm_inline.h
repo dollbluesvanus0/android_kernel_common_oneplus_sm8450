@@ -3,9 +3,8 @@
 #define LINUX_MM_INLINE_H
 
 #include <linux/huge_mm.h>
-#ifdef CONFIG_LRU_GEN
+/* Keep type visibility stable for GKI symbol version generation. */
 #include <linux/swap.h>
-#endif
 #ifndef __GENKSYMS__
 #define PROTECT_TRACE_INCLUDE_PATH
 #include <trace/hooks/mm.h>
