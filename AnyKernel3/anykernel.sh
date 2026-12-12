@@ -4,7 +4,7 @@
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=Realme GT 2 Pro (RMX3300/RMX3301) GKI 5.10.236 Kernel
+kernel.string=Realme GT 2 Pro (RMX3300/RMX3301) GKI 5.10 LTS Kernel
 do.devicecheck=0
 do.modules=0
 do.systemless=1
@@ -15,6 +15,8 @@ device.name2=RE58B2L1
 device.name3=RMX3300
 device.name4=RMX3301
 device.name5=ferrari
+device.name6=RE547F
+device.name7=RED8ACL1
 supported.versions=12-17
 supported.patchlevels=
 supported.vendorpatchlevels=

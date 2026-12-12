@@ -53,12 +53,18 @@ static const char *find_cmdline_replacement(const char *tok, size_t tok_len)
 	}
 	return NULL;
 }
+static bool is_stripped_cmdline_token(const char *tok, size_t tok_len)
+{
+	return tok_len == sizeof("mitigations=off") - 1 &&
+	       !strncmp(tok, "mitigations=off", sizeof("mitigations=off") - 1);
+}
 #endif
 
 static int cmdline_proc_show(struct seq_file *m, void *v)
 {
 #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
 	const char *p = saved_command_line;
+	bool emitted = false;
 
 	while (*p) {
 		const char *tok;
@@ -66,7 +72,7 @@ static int cmdline_proc_show(struct seq_file *m, void *v)
 		size_t tok_len;
 
 		while (*p == ' ' || *p == '\t')
-			seq_putc(m, *p++);
+			p++;
 		if (!*p)
 			break;
 
@@ -74,6 +80,13 @@ static int cmdline_proc_show(struct seq_file *m, void *v)
 		while (*p && *p != ' ' && *p != '\t')
 			p++;
 		tok_len = p - tok;
+
+		if (is_stripped_cmdline_token(tok, tok_len))
+			continue;
+
+		if (emitted)
+			seq_putc(m, ' ');
+		emitted = true;
 
 		rep = find_cmdline_replacement(tok, tok_len);
 		if (rep)

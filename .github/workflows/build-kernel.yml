@@ -66,6 +66,11 @@ on:
         required: false
         default: false
         type: boolean
+      vendor_ref:
+        description: 'Branch/tag in OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8450'
+        required: false
+        default: 'oneplus/sm8450_b_16.0_oneplus_10_pro'
+        type: string
 
 permissions:
   contents: write
@@ -73,7 +78,7 @@ permissions:
 jobs:
   build-kernel:
     name: Build GKI 5.10 LTS Kernel & Package AnyKernel3
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Free disk space & add swap for FullLTO
@@ -108,9 +113,9 @@ jobs:
             git \
             kmod \
             libelf-dev \
-            libncurses5 \
+            libncurses-dev \
             libssl-dev \
-            libtinfo5 \
+            libtinfo6 \
             lz4 \
             python3 \
             python-is-python3 \
@@ -127,9 +132,11 @@ jobs:
           fetch-depth: 1
 
       - name: Fetch companion OnePlus/Oplus SM8450 modules & vendor source
+        env:
+          VENDOR_REF: ${{ inputs.vendor_ref || 'oneplus/sm8450_b_16.0_oneplus_10_pro' }}
         run: |
           git clone --depth=1 --single-branch \
-            --branch oneplus/sm8450_b_16.0_oneplus_10_pro \
+            --branch "${VENDOR_REF}" \
             https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8450.git \
             vendor-source-tmp
           mv vendor-source-tmp/vendor "${GITHUB_WORKSPACE}/vendor"
@@ -219,7 +226,7 @@ jobs:
               KSU_REF="2a60b28"
             fi
             if [ -n "${KSU_REF}" ]; then
-              curl -fsSL "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "${KSU_REF}"
+              curl -fsSL "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh" | bash -s "${KSU_REF}"
             else
               curl -fsSL "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s
             fi
@@ -378,6 +385,12 @@ jobs:
               grep -q "^CONFIG_KSU_SUSFS_OPEN_REDIRECT=y$" out/.config
               grep -q "^CONFIG_KSU_SUSFS_SUS_MAP=y$" out/.config
               grep -q "^CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y$" out/.config
+              if [ "${ENABLE_SUSFS_LOG}" != "true" ]; then
+                if grep -q "^CONFIG_KSU_SUSFS_ENABLE_LOG=y$" out/.config; then
+                  echo "ERROR: Unexpected CONFIG_KSU_SUSFS_ENABLE_LOG=y in out/.config"
+                  exit 1
+                fi
+              fi
             else
               grep -q "^CONFIG_KPROBES=y$" out/.config
             fi
@@ -421,7 +434,15 @@ jobs:
           rm -rf ak3-stage/.git* ak3-stage/README.md
           find ak3-stage -name '*placeholder' -delete
 
-          sed -i "s|^kernel.string=.*|kernel.string=${KERNEL_STR}|" ak3-stage/anykernel.sh
+          KERNEL_STR="${KERNEL_STR}" python3 -c '
+          import os, pathlib
+          p = pathlib.Path("ak3-stage/anykernel.sh")
+          ks = os.environ["KERNEL_STR"]
+          lines = p.read_text(encoding="utf-8").splitlines(keepends=True)
+          assert any(l.startswith("kernel.string=") for l in lines), "kernel.string= not found"
+          out = [f"kernel.string={ks}\n" if l.startswith("kernel.string=") else l for l in lines]
+          p.write_text("".join(out), encoding="utf-8")
+          '
 
           (
             cd ak3-stage
@@ -477,12 +498,22 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Generate release checksums
+        if: ${{ github.event_name == 'push' || inputs.create_release }}
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Publish GitHub Release
         if: ${{ github.event_name == 'push' || inputs.create_release }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}-${{ steps.build.outputs.build_date }}
           name: Realme GT 2 Pro Kernel ${{ steps.build.outputs.kernel_release }}
+          prerelease: ${{ steps.build.outputs.enable_susfs != 'true' || steps.build.outputs.ksu_tag != 'KSU-SUSFS' }}
           body: |
             - **Device:** Realme GT 2 Pro / SM8450 (GKI 5.10 LTS)
             - **Kernel Release:** `${{ steps.build.outputs.kernel_release }}`
