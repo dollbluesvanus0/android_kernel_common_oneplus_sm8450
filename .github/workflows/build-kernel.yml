@@ -209,7 +209,9 @@ jobs:
           rm -f .scmversion
           ./scripts/setlocalversion --save-scmversion . android12-5.10 9
           if [ -n "${KERNEL_SUFFIX}" ]; then
-            printf '%s' "${KERNEL_SUFFIX}" >> .scmversion
+            SCM_BASE="$(tr -d '\r\n' < .scmversion)"
+            CLEAN_SUFFIX="$(printf '%s' "${KERNEL_SUFFIX}" | tr -d '\r\n')"
+            printf '%s%s\n' "${SCM_BASE}" "${CLEAN_SUFFIX}" > .scmversion
           fi
           echo "SCMVERSION=$(cat .scmversion)"
 
@@ -412,7 +414,7 @@ jobs:
           make "${MAKE_ARGS[@]}" "${TARGETS[@]}"
           ccache -s
 
-          KERNEL_RELEASE="$(cat out/include/config/kernel.release)"
+          KERNEL_RELEASE="$(tr -d '\r\n' < out/include/config/kernel.release)"
           BUILD_DATE="$(date -u +%Y%m%d-%H%M)"
           echo "kernel_release=${KERNEL_RELEASE}" >> "${GITHUB_OUTPUT}"
           echo "build_date=${BUILD_DATE}" >> "${GITHUB_OUTPUT}"
