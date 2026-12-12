@@ -18,7 +18,7 @@ on:
           - next
           - none
       ksu_ref:
-        description: 'Optional KernelSU tag/branch/commit (defaults to 2a60b28 with SUSFS, or latest tag without SUSFS)'
+        description: 'Optional KernelSU tag/branch/commit (defaults to v3.3.2 with SUSFS, or latest tag without SUSFS)'
         required: false
         default: ''
         type: string
@@ -223,7 +223,7 @@ jobs:
           elif [ "${KSU_VARIANT}" = "official" ]; then
             echo "Integrating official tiann/KernelSU..."
             if [ "${ENABLE_SUSFS}" = "true" ] && [ -z "${KSU_REF}" ]; then
-              KSU_REF="2a60b28"
+              KSU_REF="v3.3.2"
             fi
             if [ -n "${KSU_REF}" ]; then
               curl -fsSL "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh" | bash -s "${KSU_REF}"
@@ -238,7 +238,12 @@ jobs:
                 https://gitlab.com/simonpunk/susfs4ksu.git \
                 "${GITHUB_WORKSPACE}/susfs4ksu"
               git -C "${GITHUB_WORKSPACE}/susfs4ksu" checkout "${SUSFS_REF}"
-              git -C KernelSU apply "${GITHUB_WORKSPACE}/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+              if git -C KernelSU apply --check "${GITHUB_WORKSPACE}/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" 2>/dev/null; then
+                git -C KernelSU apply "${GITHUB_WORKSPACE}/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+              else
+                echo "Upstream 10_enable_susfs_for_ksu.patch does not apply cleanly on ${KSU_REF}; applying rebased v3.3.2 patch..."
+                git -C KernelSU apply "${GITHUB_WORKSPACE}/kernel_platform/common/patches/10_enable_susfs_for_ksu_v3.3.2.patch"
+              fi
               KSU_TAG="KSU-SUSFS"
             else
               KSU_TAG="KSU"
