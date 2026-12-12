@@ -53,10 +53,41 @@ static const char *find_cmdline_replacement(const char *tok, size_t tok_len)
 	}
 	return NULL;
 }
+struct cmdline_strip_rule {
+	const char *token;
+	size_t token_len;
+};
+
+static const struct cmdline_strip_rule cmdline_strip_rules[] = {
+	{
+		.token = "mitigations=off",
+		.token_len = sizeof("mitigations=off") - 1,
+	},
+	{
+		.token = "kasan=off",
+		.token_len = sizeof("kasan=off") - 1,
+	},
+	{
+		.token = "kfence.sample_interval=0",
+		.token_len = sizeof("kfence.sample_interval=0") - 1,
+	},
+	{
+		.token = "schedstats=disable",
+		.token_len = sizeof("schedstats=disable") - 1,
+	},
+};
+
 static bool is_stripped_cmdline_token(const char *tok, size_t tok_len)
 {
-	return tok_len == sizeof("mitigations=off") - 1 &&
-	       !strncmp(tok, "mitigations=off", sizeof("mitigations=off") - 1);
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(cmdline_strip_rules); i++) {
+		if (tok_len == cmdline_strip_rules[i].token_len &&
+		    !strncmp(tok, cmdline_strip_rules[i].token,
+			     cmdline_strip_rules[i].token_len))
+			return true;
+	}
+	return false;
 }
 #endif
 

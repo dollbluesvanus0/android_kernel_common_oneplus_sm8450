@@ -368,6 +368,9 @@ jobs:
           done
 
           grep -q '^CONFIG_CMDLINE=".*init_on_alloc=0' out/.config
+          grep -q '^CONFIG_CMDLINE=".*kasan=off' out/.config
+          grep -q '^CONFIG_CMDLINE=".*kfence\.sample_interval=0' out/.config
+          grep -q '^CONFIG_CMDLINE=".*schedstats=disable' out/.config
           if [ "${DISABLE_MITIGATIONS}" = "true" ]; then
             grep -q '^CONFIG_CMDLINE=".*mitigations=off' out/.config
           fi
