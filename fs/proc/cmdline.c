@@ -39,11 +39,6 @@ static const struct cmdline_spoof_rule cmdline_spoof_rules[] = {
 		.prefix_len = sizeof("androidboot.warranty_bit=") - 1,
 		.replacement = "androidboot.warranty_bit=0",
 	},
-	{
-		.prefix = "oplusboot.verifiedbootstate=",
-		.prefix_len = sizeof("oplusboot.verifiedbootstate=") - 1,
-		.replacement = "oplusboot.verifiedbootstate=green",
-	},
 };
 
 static const char *find_cmdline_replacement(const char *tok, size_t tok_len)
