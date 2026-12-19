@@ -39,6 +39,11 @@ static const struct cmdline_spoof_rule cmdline_spoof_rules[] = {
 		.prefix_len = sizeof("androidboot.warranty_bit=") - 1,
 		.replacement = "androidboot.warranty_bit=0",
 	},
+	{
+		.prefix = "oplusboot.verifiedbootstate=",
+		.prefix_len = sizeof("oplusboot.verifiedbootstate=") - 1,
+		.replacement = "oplusboot.verifiedbootstate=green",
+	},
 };
 
 static const char *find_cmdline_replacement(const char *tok, size_t tok_len)
@@ -74,6 +79,10 @@ static const struct cmdline_strip_rule cmdline_strip_rules[] = {
 	{
 		.token = "schedstats=disable",
 		.token_len = sizeof("schedstats=disable") - 1,
+	},
+	{
+		.token = "msm_rtb.filter=0x0",
+		.token_len = sizeof("msm_rtb.filter=0x0") - 1,
 	},
 };
 
