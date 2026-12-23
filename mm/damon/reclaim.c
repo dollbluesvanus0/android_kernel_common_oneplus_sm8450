@@ -46,9 +46,9 @@ module_param(min_age, ulong, 0600);
  * used for limiting CPU consumption of DAMON_RECLAIM.  If the value is zero,
  * the limit is disabled.
  *
- * 10 ms by default.
+ * 5 ms by default.
  */
-static unsigned long quota_ms __read_mostly = 10;
+static unsigned long quota_ms __read_mostly = 5;
 module_param(quota_ms, ulong, 0600);
 
 /*
@@ -59,9 +59,9 @@ module_param(quota_ms, ulong, 0600);
  * tried.  This can be used for limiting consumption of CPU and IO.  If this
  * value is zero, the limit is disabled.
  *
- * 128 MiB by default.
+ * 64 MiB by default.
  */
-static unsigned long quota_sz __read_mostly = 128 * 1024 * 1024;
+static unsigned long quota_sz __read_mostly = 64 * 1024 * 1024;
 module_param(quota_sz, ulong, 0600);
 
 /*
@@ -72,9 +72,9 @@ module_param(quota_sz, ulong, 0600);
  * quota_ms milliseconds or quota_sz bytes within quota_reset_interval_ms
  * milliseconds.
  *
- * 1 second by default.
+ * 5 seconds by default.
  */
-static unsigned long quota_reset_interval_ms __read_mostly = 1000;
+static unsigned long quota_reset_interval_ms __read_mostly = 5000;
 module_param(quota_reset_interval_ms, ulong, 0600);
 
 /*
@@ -91,9 +91,9 @@ module_param(wmarks_interval, ulong, 0600);
  *
  * If free memory of the system in bytes per thousand bytes is higher than
  * this, DAMON_RECLAIM becomes inactive, so it does nothing but periodically
- * checks the watermarks.  500 (50%) by default.
+ * checks the watermarks.  200 (20%) by default.
  */
-static unsigned long wmarks_high __read_mostly = 500;
+static unsigned long wmarks_high __read_mostly = 200;
 module_param(wmarks_high, ulong, 0600);
 
 /*
@@ -101,9 +101,9 @@ module_param(wmarks_high, ulong, 0600);
  *
  * If free memory of the system in bytes per thousand bytes is between this and
  * the low watermark, DAMON_RECLAIM becomes active, so starts the monitoring
- * and the reclaiming.  400 (40%) by default.
+ * and the reclaiming.  100 (10%) by default.
  */
-static unsigned long wmarks_mid __read_mostly = 400;
+static unsigned long wmarks_mid __read_mostly = 100;
 module_param(wmarks_mid, ulong, 0600);
 
 /*
@@ -112,9 +112,9 @@ module_param(wmarks_mid, ulong, 0600);
  * If free memory of the system in bytes per thousand bytes is lower than this,
  * DAMON_RECLAIM becomes inactive, so it does nothing but periodically checks
  * the watermarks.  In the case, the system falls back to the LRU-based page
- * granularity reclamation logic.  200 (20%) by default.
+ * granularity reclamation logic.  50 (5%) by default.
  */
-static unsigned long wmarks_low __read_mostly = 200;
+static unsigned long wmarks_low __read_mostly = 50;
 module_param(wmarks_low, ulong, 0600);
 
 /*
