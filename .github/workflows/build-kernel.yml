@@ -350,6 +350,7 @@ jobs:
           for sym in \
             WIREGUARD CFI_CLANG EXFAT_FS CRYPTO_ZSTD CRYPTO_LZ4 \
             DEBUG_LIST PAGE_OWNER KASAN_HW_TAGS SCHEDSTATS HZ_250 \
+            DEBUG_FS_DISALLOW_MOUNT \
             NET_SCH_FQ NET_SCH_FQ_CODEL DEFAULT_FQ NET_SCH_CAKE \
             TCP_CONG_BBR TCP_CONG_CUBIC DEFAULT_BBR \
             NETFILTER_XT_TARGET_HL IP_NF_TARGET_TTL IP6_NF_TARGET_HL \
@@ -366,6 +367,9 @@ jobs:
               exit 1
             fi
           done
+
+          grep -q '^CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0$' out/.config
+          grep -q '^CONFIG_KFENCE_SAMPLE_INTERVAL=0$' out/.config
 
           for sym in \
             INIT_ON_ALLOC_DEFAULT_ON \
