@@ -350,7 +350,7 @@ jobs:
           for sym in \
             WIREGUARD CFI_CLANG EXFAT_FS CRYPTO_ZSTD CRYPTO_LZ4 \
             DEBUG_LIST PAGE_OWNER KASAN_HW_TAGS SCHEDSTATS HZ_250 \
-            DEBUG_FS_DISALLOW_MOUNT \
+            DEBUG_FS_ALLOW_ALL \
             NET_SCH_FQ NET_SCH_FQ_CODEL DEFAULT_FQ NET_SCH_CAKE \
             TCP_CONG_BBR TCP_CONG_CUBIC DEFAULT_BBR \
             NETFILTER_XT_TARGET_HL IP_NF_TARGET_TTL IP6_NF_TARGET_HL \
@@ -369,9 +369,10 @@ jobs:
           done
 
           grep -q '^CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0$' out/.config
-          grep -q '^CONFIG_KFENCE_SAMPLE_INTERVAL=0$' out/.config
+          grep -q '^CONFIG_KFENCE_SAMPLE_INTERVAL=500$' out/.config
 
           for sym in \
+            DEBUG_FS_DISALLOW_MOUNT \
             INIT_ON_ALLOC_DEFAULT_ON \
             UBSAN UBSAN_TRAP UBSAN_LOCAL_BOUNDS UBSAN_BOUNDS UBSAN_ARRAY_BOUNDS UBSAN_SANITIZE_ALL; do
             if grep -q "^CONFIG_${sym}=y$" out/.config; then
