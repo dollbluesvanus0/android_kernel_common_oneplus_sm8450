@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0
+ccflags-y := -D'pr_fmt(fmt)=KBUILD_MODNAME ": " fmt'
+ccflags-y += -Wframe-larger-than=2048
+ccflags-$(CONFIG_AMNEZIAWG_DEBUG) += -DDEBUG
+amneziawg-y := main.o
+amneziawg-y += noise.o
+amneziawg-y += device.o
+amneziawg-y += peer.o
+amneziawg-y += timers.o
+amneziawg-y += queueing.o
+amneziawg-y += send.o
+amneziawg-y += receive.o
+amneziawg-y += socket.o
+amneziawg-y += peerlookup.o
+amneziawg-y += allowedips.o
+amneziawg-y += ratelimiter.o
+amneziawg-y += cookie.o
+amneziawg-y += netlink.o
+amneziawg-y += junk.o
+amneziawg-y += header_protection.o
+obj-$(CONFIG_AMNEZIAWG) := amneziawg.o
