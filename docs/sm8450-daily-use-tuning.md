@@ -59,13 +59,24 @@ sleep 5
 # fi
 
 # ---------------------------------------------------------------------------
-# 4. TCP congestion control (kernel default: bbr + fq; westwood also built in)
-# Useful to test on lossy mobile/Wi-Fi links: bbr | westwood | cubic
+# 4. TCP congestion control & AQM
+# Kernel default: bbr + fq; westwood/cubic and cake/pie/fq_pie also built in.
 # ---------------------------------------------------------------------------
 # if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control; then
 #   echo bbr > /proc/sys/net/ipv4/tcp_congestion_control
 # fi
+# Optional AQM alternative for bufferbloat on Wi-Fi/cellular: fq | cake | fq_pie
+# echo fq_pie > /proc/sys/net/core/default_qdisc
 ```
+
+### Opt-In Drivers & Filesystems Usage Notes
+
+- **NTFS3 R/W (USB-OTG drives):** Mount with `mount -t ntfs3 -o uid=1023,gid=1023,fmask=0113,dmask=0002,iocharset=utf8 /dev/block/sdX1 /mnt/ntfs`. `CONFIG_NTFS3_64BIT_CLUSTER` is disabled so drives remain compatible with Windows `ntfs.sys`.
+- **CIFS / SMB:** Only SMB2.1/3.x dialects are enabled (`CONFIG_CIFS_ALLOW_INSECURE_LEGACY=n`); pass `vers=3.1.1` (or `3.0`) when mounting NAS shares.
+- **SquashFS / Btrfs / ISO9660 / UDF / EROFS ZSTD:** Built directly into the kernel (`CONFIG_EROFS_FS_ZIP_ZSTD=y`, `CONFIG_SQUASHFS_ZSTD=y`, `CONFIG_BTRFS_FS=y`, `CONFIG_ISO9660_FS=y`, `CONFIG_UDF_FS=y`).
+- **AmneziaWG + WireGuard:** Both `amneziawg` and `wireguard` are built in simultaneously without symbol conflicts (`ip link add awg0 type amneziawg` alongside `type wireguard`).
+- **DriveDroid CD-ROM:** LUN sysfs nodes expose `cdrom` (RW, must be toggled while no backing image is open; otherwise returns `-EBUSY`) and `forced_eject` (WO), supporting DVD ISOs up to 4–8 GB.
+- **Xbox Bluetooth Gamepads (`hid-xpadneo` v0.9.8):** Built in ahead of `hid-microsoft` for automatic Bluetooth rumble, trigger rumble, battery reporting, and profile switching (USB Xbox controllers continue using `xpad`).
 
 ### Things **NOT** to Override on RMX3300 / ColorOS
 
@@ -114,13 +125,13 @@ Global `-O3` is **not** enabled because Clang `-O3` increases kernel image size,
 
 ## 4. Post-EOL 5.10 ASB Maintenance Checklist
 
-Because upstream Linux 5.10 LTS is EOL and AOSP `android12-5.10-lts` sits at `5.10.276` (`d5c0b800f887`):
+Because upstream Linux 5.10 LTS is EOL and AOSP `android12-5.10-lts` sits at `5.10.276` (`d5c0b800f887`, with Dec 2026 patches through `5d61024e7d2e` fully cherry-picked):
 
-1. **Establish a KMI baseline once:** Download `Module.symvers` from a known-good build's `kernel-diagnostics-*` artifact and host it (or pass its HTTPS URL as `baseline_symvers_url`).
-2. **Track AOSP ASB & `android12-5.10-lts` monthly:** Review new commits past the last cherry-picked SHA (`5d61024e7d2e8ef69dfa5406dd20dc91c28b7f95` as of 2026-12-21) focusing on memory corruption, `mm/`, `net/`, `fs/`, `binder`, and arm64 fixes.
-3. **Avoid ABI breaks:** Never change fields inside exported structs listed in `android/abi_gki_aarch64.xml` unless an unused `ANDROID_KABI_RESERVE()` slot is safely repurposed with inline helpers.
+1. **Maintain the committed KMI baseline (`android/kmi_baseline_symvers.gz`):** Generated via `python3 scripts/check-kmi-crc.py --current out/vmlinux.symvers --write-baseline android/kmi_baseline_symvers.gz` from stock `d85e1afb` (`14,733` symbols, `4,379` vendor KMI symbols tracked). CI enforces it strictly by default (`--strict --ignore-prefix ZSTD_` for the zstd 1.5.2 lowercase export rename) on `lto=thin`/`full`, with `baseline_symvers_url` override and automatic `kernel-diagnostics-*` artifact fallback.
+2. **Track AOSP ASB & `android12-5.10-lts` monthly:** Review new commits past `5d61024e7d2e8ef69dfa5406dd20dc91c28b7f95` (2026-12-21) focusing on memory corruption, `mm/`, `net/`, `fs/`, `binder`, USB gadget, and arm64 fixes.
+3. **Avoid ABI breaks:** Never change fields inside exported structs listed in `android/abi_gki_aarch64.xml` unless an unused `ANDROID_KABI_RESERVE()` slot is safely repurposed with inline helpers. Keep `CONFIG_VLAN_8021Q`, `CONFIG_IPVLAN` (`IPVLAN_L3S`/`NET_L3_MASTER_DEV`), `CONFIG_NF_TABLES`, `CONFIG_MPTCP`, `CONFIG_BRIDGE_NETFILTER`, `CONFIG_TLS_DEVICE`, `CONFIG_PID_NS`, and `CONFIG_USER_NS` disabled.
 4. **Gate every PR/release with CI checks:**
-   - `scripts/check-kmi-crc.py --baseline ... --current out/Module.symvers --symbol-list android/abi_gki_aarch64_oplus --symbol-list android/abi_gki_aarch64_qcom` (strict fail on removed symbol or CRC mismatch).
-   - Zero stray `trace_printk` calls in custom/patched files and clean `out/System.map` `__trace_printk_fmt` check.
-   - Verify `CONFIG_DEBUG_FS_ALLOW_ALL=y`, `CONFIG_KFENCE_SAMPLE_INTERVAL=500`, `CONFIG_KPM` off, and `CONFIG_KSU_SUSFS_ENABLE_LOG` off.
+   - `scripts/check-kmi-crc.py --baseline android/kmi_baseline_symvers.gz --current out/vmlinux.symvers --symbol-list android/abi_gki_aarch64_oplus --symbol-list android/abi_gki_aarch64_qcom --strict --ignore-prefix ZSTD_` (note: `make Image` produces `out/vmlinux.symvers`, while `make modules` produces `out/Module.symvers`).
+   - Zero stray `trace_printk` calls across all custom/backported paths and clean `out/System.map` `__trace_printk_fmt` check.
+   - Verify `CONFIG_DEBUG_FS_ALLOW_ALL=y`, `CONFIG_KFENCE_SAMPLE_INTERVAL=500`, `CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x0`, `CONFIG_KPM` off, `CONFIG_KSU_SUSFS_ENABLE_LOG` off, and all forbidden KMI-breaking configs off.
 5. **Keep pinned SHAs current deliberately:** Bump `susfs4ksu`, `shirkneko/SukiSU` (`builtin`), `OnePlusOSS` SM8450 modules, and GitHub Action 40-char SHAs together in reviewed PRs rather than floating branches.

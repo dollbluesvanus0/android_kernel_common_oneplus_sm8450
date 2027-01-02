@@ -402,11 +402,20 @@ jobs:
           fi
           echo "disable_mitigations=${DISABLE_MITIGATIONS}" >> "${GITHUB_OUTPUT}"
 
-          # KMI-safe network (BBR, Westwood, CAKE, TTL/HL, IP_SET, IPv6 NAT, TPROXY, connbytes/ah/TCPOPTSTRIP),
-          # ARM64 CE/NEON crypto, power-efficient workqueues, tmpfs xattr/ACL, F2FS LZ4HC/ZSTD,
-          # Boeffla Wakelock Blocker, & EROFS LZMA extras.
-          # Note: PID_NS and USER_NS remain intentionally disabled pending full Module.symvers CRC proof
-          # and because USER_NS expands the unprivileged attack surface on EOL 5.10.
+          # KMI-safe performance, filesystem, USB-OTG/HID/VPN, crypto, power & networking extras:
+          # - Performance/compression: Boeffla Wakelock Blocker, WQ_POWER_EFFICIENT_DEFAULT,
+          #   ARM64 CE/NEON crypto, EROFS LZMA + ZSTD (on Linux 6.6 LTS zstd 1.5.2).
+          # - Filesystems: Paragon NTFS3 R/W (5.15.227 backport; 64-bit cluster & legacy NTFS_FS off),
+          #   CIFS SMB2.1/3.x (legacy SMB1/2.0 off), SquashFS (ZLIB/LZ4/ZSTD/XZ, direct/per-CPU),
+          #   Btrfs + POSIX ACL (skip init PQ benchmark), ISO9660/Joliet/ZISOFS, UDF,
+          #   Tmpfs xattr/ACL, F2FS LZ4HC/ZSTD.
+          # - Drivers/USB-OTG/VPN/Net: hid-xpadneo v0.9.8, AmneziaWG (built-in alongside WireGuard;
+          #   selftests off), USB-Serial (CP210X/FTDI/CH341/PL2303/ACM), USB-Ethernet (RNDIS/SMSC95XX),
+          #   BBR/Westwood + fq/CAKE/PIE/FQ_PIE, MACVLAN, TTL/HL, IP_SET, IPv6 NAT, TPROXY,
+          #   connbytes/ah/TCPOPTSTRIP, rpfilter/addrtype/recent/CHECKSUM.
+          # Note: PID_NS, USER_NS, VLAN_8021Q (struct net_device ABI break), IPVLAN (IPVLAN_L3S
+          # selects NET_L3_MASTER_DEV, altering net_device/net/sock/sk_buff ABI), NF_TABLES,
+          # MPTCP, BRIDGE_NETFILTER, and TLS_DEVICE remain intentionally disabled.
           ./scripts/config --file out/.config \
             -e WQ_POWER_EFFICIENT_DEFAULT \
             -e BOEFFLA_WL_BLOCKER \
@@ -416,18 +425,33 @@ jobs:
             -e CRYPTO_CRCT10DIF_ARM64_CE -e CRYPTO_POLY1305_NEON -e CRYPTO_CHACHA20_NEON \
             -e CRYPTO_AES_ARM64_NEON_BLK \
             -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC -e TCP_CONG_BBR -e TCP_CONG_WESTWOOD -e DEFAULT_BBR \
-            -e NET_SCH_DEFAULT -e DEFAULT_FQ -e NET_SCH_CAKE \
+            -e NET_SCH_DEFAULT -e DEFAULT_FQ -e NET_SCH_CAKE -e NET_SCH_PIE -e NET_SCH_FQ_PIE \
             -e NETFILTER_ADVANCED -e IP_NF_MANGLE -e IP6_NF_MANGLE \
             -e NETFILTER_XT_MATCH_CONNBYTES -e IP_NF_MATCH_AH -e NETFILTER_XT_TARGET_TCPOPTSTRIP \
+            -e IP_NF_MATCH_RPFILTER -e NETFILTER_XT_MATCH_ADDRTYPE -e NETFILTER_XT_MATCH_RECENT \
+            -e NETFILTER_XT_TARGET_CHECKSUM \
             -e NETFILTER_XT_TARGET_HL -e IP_NF_TARGET_TTL -e IP6_NF_TARGET_HL -e NETFILTER_XT_TARGET_TPROXY \
             -e IP_SET -e NETFILTER_XT_SET -e IP_SET_BITMAP_IP -e IP_SET_BITMAP_IPMAC -e IP_SET_BITMAP_PORT \
             -e IP_SET_HASH_IP -e IP_SET_HASH_IPMARK -e IP_SET_HASH_IPPORT -e IP_SET_HASH_IPPORTIP \
             -e IP_SET_HASH_IPPORTNET -e IP_SET_HASH_IPMAC -e IP_SET_HASH_MAC -e IP_SET_HASH_NETPORTNET \
             -e IP_SET_HASH_NET -e IP_SET_HASH_NETNET -e IP_SET_HASH_NETPORT -e IP_SET_HASH_NETIFACE \
             -e IP_SET_LIST_SET -e NF_NAT -e IP6_NF_NAT -e IP6_NF_TARGET_MASQUERADE \
+            -e MACVLAN -d IPVLAN \
+            -e HID_XPADNEO \
+            -e AMNEZIAWG -d AMNEZIAWG_DEBUG \
+            -e USB_SERIAL -e USB_SERIAL_GENERIC -e USB_SERIAL_CP210X -e USB_SERIAL_FTDI_SIO \
+            -e USB_SERIAL_CH341 -e USB_SERIAL_PL2303 -e USB_ACM \
+            -e USB_NET_RNDIS_HOST -e USB_NET_SMSC95XX \
             -e TMPFS_XATTR -e TMPFS_POSIX_ACL \
             -e F2FS_FS_LZ4HC -e F2FS_FS_ZSTD \
-            -e EROFS_FS_ZIP -e EROFS_FS_ZIP_LZMA
+            -e EROFS_FS_ZIP -e EROFS_FS_ZIP_LZMA -e EROFS_FS_ZIP_ZSTD \
+            -e NTFS3_FS -e NTFS3_LZX_XPRESS -e NTFS3_FS_POSIX_ACL \
+            -d NTFS3_64BIT_CLUSTER -d NTFS_FS \
+            -e CIFS -e CIFS_XATTR -d CIFS_ALLOW_INSECURE_LEGACY \
+            -e SQUASHFS -e SQUASHFS_XATTR -e SQUASHFS_ZLIB -e SQUASHFS_LZ4 -e SQUASHFS_ZSTD -e SQUASHFS_XZ \
+            -e SQUASHFS_FILE_DIRECT -e SQUASHFS_DECOMP_MULTI_PERCPU \
+            -e BTRFS_FS -e BTRFS_FS_POSIX_ACL -d RAID6_PQ_BENCHMARK \
+            -e ISO9660_FS -e JOLIET -e ZISOFS -e UDF_FS
 
           if [ "${KSU_VARIANT}" != "none" ]; then
             ./scripts/config --file out/.config -e KSU
@@ -483,22 +507,35 @@ jobs:
           make "${MAKE_ARGS[@]}" olddefconfig
 
           for sym in \
-            WIREGUARD CFI_CLANG EXFAT_FS CRYPTO_ZSTD CRYPTO_LZ4 \
+            WIREGUARD AMNEZIAWG HID_XPADNEO CFI_CLANG EXFAT_FS \
+            ZSTD_COMMON ZSTD_COMPRESS ZSTD_DECOMPRESS CRYPTO_ZSTD CRYPTO_LZ4 \
             CRC_T10DIF CRYPTO_NHPOLY1305_NEON CRYPTO_GHASH_ARM64_CE CRYPTO_AES_ARM64_CE_CCM \
             CRYPTO_SHA1_ARM64_CE CRYPTO_SHA512_ARM64_CE CRYPTO_SHA3_ARM64 CRYPTO_CRCT10DIF_ARM64_CE \
             CRYPTO_POLY1305_NEON CRYPTO_CHACHA20_NEON CRYPTO_AES_ARM64_NEON_BLK \
             WQ_POWER_EFFICIENT_DEFAULT BOEFFLA_WL_BLOCKER \
             DEBUG_LIST PAGE_OWNER KASAN_HW_TAGS SCHEDSTATS HZ_250 \
             DEBUG_FS_ALLOW_ALL \
-            NET_SCH_FQ NET_SCH_FQ_CODEL DEFAULT_FQ NET_SCH_CAKE \
+            NET_SCH_FQ NET_SCH_FQ_CODEL DEFAULT_FQ NET_SCH_CAKE NET_SCH_PIE NET_SCH_FQ_PIE \
             TCP_CONG_BBR TCP_CONG_CUBIC TCP_CONG_WESTWOOD DEFAULT_BBR \
             NETFILTER_XT_MATCH_CONNBYTES IP_NF_MATCH_AH NETFILTER_XT_TARGET_TCPOPTSTRIP \
+            IP_NF_MATCH_RPFILTER NETFILTER_XT_MATCH_ADDRTYPE NETFILTER_XT_MATCH_RECENT \
+            NETFILTER_XT_TARGET_CHECKSUM NETFILTER_XT_TARGET_REDIRECT \
             NETFILTER_XT_TARGET_HL IP_NF_TARGET_TTL IP6_NF_TARGET_HL \
             IP_SET NETFILTER_XT_SET IP_SET_HASH_IP IP_SET_HASH_NET \
             NETFILTER_XT_TARGET_TPROXY IP6_NF_NAT IP6_NF_TARGET_MASQUERADE \
+            MACVLAN \
+            USB_SERIAL USB_SERIAL_GENERIC USB_SERIAL_CP210X USB_SERIAL_FTDI_SIO \
+            USB_SERIAL_CH341 USB_SERIAL_PL2303 USB_ACM \
+            USB_NET_RNDIS_HOST USB_NET_SMSC95XX \
             TMPFS_XATTR TMPFS_POSIX_ACL \
             F2FS_FS_LZ4HC F2FS_FS_ZSTD \
-            EROFS_FS_ZIP EROFS_FS_ZIP_LZMA XZ_DEC XZ_DEC_MICROLZMA; do
+            EROFS_FS_ZIP EROFS_FS_ZIP_LZMA EROFS_FS_ZIP_ZSTD XZ_DEC XZ_DEC_MICROLZMA \
+            NTFS3_FS NTFS3_LZX_XPRESS NTFS3_FS_POSIX_ACL \
+            CIFS CIFS_XATTR \
+            SQUASHFS SQUASHFS_XATTR SQUASHFS_ZLIB SQUASHFS_LZ4 SQUASHFS_ZSTD SQUASHFS_XZ \
+            SQUASHFS_FILE_DIRECT SQUASHFS_DECOMP_MULTI_PERCPU \
+            BTRFS_FS BTRFS_FS_POSIX_ACL \
+            ISO9660_FS JOLIET ZISOFS UDF_FS; do
             if [ "${sym}" = "CFI_CLANG" ] && [ "${LTO_MODE}" = "none" ]; then
               continue
             fi
@@ -515,6 +552,9 @@ jobs:
             DEBUG_FS_DISALLOW_MOUNT \
             INIT_ON_ALLOC_DEFAULT_ON \
             PID_NS USER_NS \
+            VLAN_8021Q IPVLAN IPVLAN_L3S NET_L3_MASTER_DEV NF_TABLES MPTCP BRIDGE_NETFILTER TLS_DEVICE \
+            NTFS3_64BIT_CLUSTER NTFS_FS CIFS_ALLOW_INSECURE_LEGACY \
+            AMNEZIAWG_DEBUG RAID6_PQ_BENCHMARK \
             UBSAN UBSAN_TRAP UBSAN_LOCAL_BOUNDS UBSAN_BOUNDS UBSAN_ARRAY_BOUNDS UBSAN_SANITIZE_ALL; do
             if grep -q "^CONFIG_${sym}=y$" out/.config; then
               echo "ERROR: Unexpected CONFIG_${sym}=y in out/.config"
@@ -641,7 +681,7 @@ jobs:
             fi
           fi
 
-      - name: Check KMI Module.symvers CRCs
+      - name: Check KMI Module.symvers / vmlinux.symvers CRCs
         working-directory: kernel_platform/common
         env:
           BASELINE_SYMVERS_URL: ${{ inputs.baseline_symvers_url || '' }}
@@ -651,6 +691,17 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          CURRENT_SYMVERS=""
+          if [ -f "out/Module.symvers" ]; then
+            CURRENT_SYMVERS="out/Module.symvers"
+          elif [ -f "out/vmlinux.symvers" ]; then
+            CURRENT_SYMVERS="out/vmlinux.symvers"
+          else
+            echo "ERROR: Neither out/Module.symvers nor out/vmlinux.symvers was generated by the build." >&2
+            exit 1
+          fi
+          echo "Checking KMI CRCs against current symvers: ${CURRENT_SYMVERS}"
+
           BASELINE_PATH=""
           CHECK_ARGS=()
           if [ -n "${BASELINE_SYMVERS_URL}" ]; then
@@ -663,11 +714,13 @@ jobs:
           elif [ -f "android/kmi_baseline_symvers.gz" ]; then
             BASELINE_PATH="android/kmi_baseline_symvers.gz"
             echo "Using committed KMI CRC baseline: ${BASELINE_PATH}"
-            CHECK_ARGS+=(--strict)
+            # Committed d85e1afb baseline has 61 legacy uppercase ZSTD_* exports (0 in any vendor
+            # KMI symbol list) replaced by Linux 6.6 LTS zstd 1.5.2 lowercase zstd_* exports.
+            CHECK_ARGS+=(--strict --ignore-prefix ZSTD_)
           elif [ -f "android/kmi_baseline.symvers" ]; then
             BASELINE_PATH="android/kmi_baseline.symvers"
             echo "Using committed KMI CRC baseline: ${BASELINE_PATH}"
-            CHECK_ARGS+=(--strict)
+            CHECK_ARGS+=(--strict --ignore-prefix ZSTD_)
           elif [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
             AUTO_PATH="${GITHUB_WORKSPACE}/baseline-Module.symvers"
             if python3 - "${AUTO_PATH}" <<'PY'
@@ -718,14 +771,15 @@ jobs:
                       with opener.open(req, timeout=60) as resp:
                           blob = resp.read()
                       with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-                          for member in zf.namelist():
-                              if pathlib.PurePosixPath(member).name == "Module.symvers":
-                                  out_path.write_bytes(zf.read(member))
-                                  print(
-                                      f"Fetched fallback KMI CRC baseline from run #{run.get('run_number')} "
-                                      f"artifact '{art['name']}'."
-                                  )
-                                  sys.exit(0)
+                          for preferred in ("Module.symvers", "vmlinux.symvers"):
+                              for member in zf.namelist():
+                                  if pathlib.PurePosixPath(member).name == preferred:
+                                      out_path.write_bytes(zf.read(member))
+                                      print(
+                                          f"Fetched fallback KMI CRC baseline ({preferred}) from run #{run.get('run_number')} "
+                                          f"artifact '{art['name']}'."
+                                      )
+                                      sys.exit(0)
           except (urllib.error.URLError, OSError, KeyError, zipfile.BadZipFile) as exc:
               print(f"::warning::Automatic KMI baseline artifact fetch skipped: {exc}")
               sys.exit(1)
@@ -734,12 +788,12 @@ jobs:
           PY
             then
               BASELINE_PATH="${AUTO_PATH}"
-              CHECK_ARGS+=(--strict --ignore-prefix ksu_ --ignore-prefix susfs_)
+              CHECK_ARGS+=(--strict --ignore-prefix ZSTD_ --ignore-prefix ksu_ --ignore-prefix susfs_)
             fi
           fi
           python3 scripts/check-kmi-crc.py \
             --baseline "${BASELINE_PATH}" \
-            --current out/Module.symvers \
+            --current "${CURRENT_SYMVERS}" \
             --symbol-list android/abi_gki_aarch64_oplus \
             --symbol-list android/abi_gki_aarch64_qcom \
             "${CHECK_ARGS[@]}"
@@ -751,6 +805,7 @@ jobs:
           name: kernel-diagnostics-${{ steps.build.outputs.build_date || github.run_id }}
           path: |
             kernel_platform/common/out/.config
+            kernel_platform/common/out/vmlinux.symvers
             kernel_platform/common/out/Module.symvers
             kernel_platform/common/out/System.map
             kernel_platform/common/out/include/config/kernel.release
@@ -866,7 +921,7 @@ jobs:
             - **SUSFS v2.4.0:** `${{ steps.build.outputs.enable_susfs }}` (`${{ inputs.susfs_ref || 'ce00156362275b24b1f65965af32120c4ba3ad90' }}`)
             - **LTO:** `${{ inputs.lto || 'thin' }}`
             - **Mitigations Off:** `${{ steps.build.outputs.disable_mitigations }}`
-            - **Extras:** Boeffla Wakelock Blocker v1.1.0, DAMON reclaim tuned defaults, LZ4 ARM64 NEON safe dispatch, EROFS MicroLZMA retry fix, ARM64 CE/NEON crypto, WQ_POWER_EFFICIENT_DEFAULT, BBR/Westwood + `fq`/CAKE, TTL/HL, IP_SET, IPv6 NAT, TPROXY, connbytes/ah/TCPOPTSTRIP, WireGuard, Tmpfs xattr/ACL, AOSP `android12-5.10-lts` Dec 2026 cherry-picks
+            - **Extras:** Linux 6.6 LTS zstd 1.5.2, EROFS LZMA+ZSTD, Linux 6.1 Arm Optimized Routines (`arch/arm64/lib`), ARM64 NEON zlib Adler-32 + 64-bit fast copy, Paragon NTFS3 R/W (5.15.227) + CIFS SMB2.1/3.x + SquashFS + Btrfs + ISO9660/UDF, DriveDroid CD-ROM, `hid-xpadneo` v0.9.8, AmneziaWG + WireGuard, USB-Serial/USB-Ethernet, Boeffla Wakelock Blocker v1.1.0, DAMON reclaim tuned defaults, LZ4 ARM64 NEON safe dispatch, ARM64 CE/NEON crypto, WQ_POWER_EFFICIENT_DEFAULT, BBR/Westwood + `fq`/CAKE/`fq_pie`, MACVLAN, xtables/IP_SET/TPROXY/IPv6 NAT, Tmpfs xattr/ACL, full AOSP `android12-5.10-lts` Dec 2026 parity (`5d61024e7d2e`), strict KMI CRC baseline gate
             - **Commit:** `${{ github.sha }}`
             - **Flashable ZIP:** `${{ steps.package.outputs.zip_name }}`
             - **Downstream glob note:** `SukiSU-SUSFS` replaces `KSU-SUSFS` in the ZIP name; match `AnyKernel3-RealmeGT2Pro-*-SUSFS-*.zip` or `AnyKernel3-RealmeGT2Pro-*.zip`.
