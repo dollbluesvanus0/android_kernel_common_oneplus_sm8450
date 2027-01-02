@@ -21,6 +21,7 @@
 #include <trace/events/power.h>
 
 #include "power.h"
+#include "boeffla_wl_blocker.h"
 
 #ifndef CONFIG_SUSPEND
 suspend_state_t pm_suspend_target_state;
@@ -617,6 +618,9 @@ static void wakeup_source_activate(struct wakeup_source *ws)
  */
 static void wakeup_source_report_event(struct wakeup_source *ws, bool hard)
 {
+	if (unlikely(boeffla_wl_is_blocked(ws->name)))
+		return;
+
 	ws->event_count++;
 	/* This is racy, but the counter is approximate anyway. */
 	if (events_check_enabled)
@@ -831,6 +835,9 @@ void pm_wakeup_ws_event(struct wakeup_source *ws, unsigned int msec, bool hard)
 		return;
 
 	spin_lock_irqsave(&ws->lock, flags);
+
+	if (unlikely(!ws->active && boeffla_wl_is_blocked(ws->name)))
+		goto unlock;
 
 	wakeup_source_report_event(ws, hard);
 

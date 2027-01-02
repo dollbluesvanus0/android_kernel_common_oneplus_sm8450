@@ -121,18 +121,18 @@ module_param(wmarks_low, ulong, 0600);
  * Sampling interval for the monitoring in microseconds.
  *
  * The sampling interval of DAMON for the cold memory monitoring.  Please refer
- * to the DAMON documentation for more detail.  5 ms by default.
+ * to the DAMON documentation for more detail.  20 ms by default.
  */
-static unsigned long sample_interval __read_mostly = 5000;
+static unsigned long sample_interval __read_mostly = 20000;
 module_param(sample_interval, ulong, 0600);
 
 /*
  * Aggregation interval for the monitoring in microseconds.
  *
  * The aggregation interval of DAMON for the cold memory monitoring.  Please
- * refer to the DAMON documentation for more detail.  100 ms by default.
+ * refer to the DAMON documentation for more detail.  200 ms by default.
  */
-static unsigned long aggr_interval __read_mostly = 100000;
+static unsigned long aggr_interval __read_mostly = 200000;
 module_param(aggr_interval, ulong, 0600);
 
 /*
@@ -152,9 +152,9 @@ module_param(min_nr_regions, ulong, 0600);
  * The maximum number of monitoring regions of DAMON for the cold memory
  * monitoring.  This can be used to set upper-bound of the monitoring overhead.
  * However, setting this too low could result in bad monitoring quality.
- * Please refer to the DAMON documentation for more detail.  1000 by default.
+ * Please refer to the DAMON documentation for more detail.  256 by default.
  */
-static unsigned long max_nr_regions __read_mostly = 1000;
+static unsigned long max_nr_regions __read_mostly = 256;
 module_param(max_nr_regions, ulong, 0600);
 
 /*

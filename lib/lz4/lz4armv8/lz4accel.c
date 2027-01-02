@@ -33,11 +33,12 @@ static int liblz4_decompress_asm_select(uint8_t **dst_ptr, uint8_t *dst_begin,
 
 	switch (read_cpuid_part_number()) {
 	case ARM_CPU_PART_CORTEX_A53:
-		liblz4_decompress_asm_fn[i] = _liblz4_decompress_asm_noprfm;
+		WRITE_ONCE(liblz4_decompress_asm_fn[i],
+			   _liblz4_decompress_asm_noprfm);
 		return _liblz4_decompress_asm_noprfm(dst_ptr, dst_begin, dst_end,
 						     src_ptr, src_end, dip);
 	}
-	liblz4_decompress_asm_fn[i] = _liblz4_decompress_asm;
+	WRITE_ONCE(liblz4_decompress_asm_fn[i], _liblz4_decompress_asm);
 	return _liblz4_decompress_asm(dst_ptr, dst_begin, dst_end,
 				      src_ptr, src_end, dip);
 }
