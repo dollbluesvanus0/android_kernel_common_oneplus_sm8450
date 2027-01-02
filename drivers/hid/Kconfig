@@ -1135,6 +1135,23 @@ config HID_XINMO
 	standard. Currently only supports the Xin-Mo Dual Arcade. Say Y here
 	if you have a Xin-Mo Dual Arcade controller.
 
+config HID_XPADNEO
+	tristate "Xbox One S/X & Series X|S Bluetooth gamepad support (xpadneo)"
+	depends on HID
+	select INPUT_FF_MEMLESS
+	select POWER_SUPPLY
+	help
+	  Advanced Linux HID driver for Xbox One S/X, Xbox Elite Series 2, and
+	  Xbox Series X|S wireless controllers connected via Bluetooth
+	  (upstream atar-axis/xpadneo).
+
+	  Provides trigger rumble, Linux Gamepad Specification axis compliance,
+	  battery level reporting via power_supply, Elite Series 2 paddle and
+	  profile handling, and third-party clone quirk support.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called hid-xpadneo.
+
 config HID_ZEROPLUS
 	tristate "Zeroplus based game controller support"
 	depends on HID
