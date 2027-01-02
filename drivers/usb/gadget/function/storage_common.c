@@ -188,7 +188,7 @@ int fsg_lun_open(struct fsg_lun *curlun, const char *filename)
 	unsigned int			blksize;
 
 	/* R/W if we can, R/O if we must */
-	ro = curlun->initially_ro;
+	ro = curlun->initially_ro || curlun->cdrom;
 	if (!ro) {
 		filp = filp_open(filename, O_RDWR | O_LARGEFILE, 0);
 		if (PTR_ERR(filp) == -EROFS || PTR_ERR(filp) == -EACCES)
@@ -243,11 +243,11 @@ int fsg_lun_open(struct fsg_lun *curlun, const char *filename)
 	min_sectors = 1;
 	if (curlun->cdrom) {
 		min_sectors = 300;	/* Smallest track is 300 frames */
-		if (num_sectors >= 256*60*75) {
-			num_sectors = 256*60*75 - 1;
+		if (num_sectors > U32_MAX) {
+			num_sectors = U32_MAX;
 			LINFO(curlun, "file too big: %s\n", filename);
-			LINFO(curlun, "using only first %d blocks\n",
-					(int) num_sectors);
+			LINFO(curlun, "using only first %llu blocks\n",
+					(unsigned long long) num_sectors);
 		}
 	}
 	if (num_sectors < min_sectors) {
@@ -297,7 +297,13 @@ void store_cdrom_address(u8 *dest, int msf, u32 addr)
 		/*
 		 * Convert to Minutes-Seconds-Frames.
 		 * Sector size is already set to 2048 bytes.
+		 * Clamp to the maximum MSF address (255:59:74) so DVD-sized
+		 * ISOs do not overflow the 8-bit minutes field.
 		 */
+		const u32 max_msf_addr = 256 * 60 * 75 - 1 - 2 * 75;
+
+		if (addr > max_msf_addr)
+			addr = max_msf_addr;
 		addr += 2*75;		/* Lead-in occupies 2 seconds */
 		dest[3] = addr % 75;	/* Frames */
 		addr /= 75;
@@ -478,11 +484,14 @@ ssize_t fsg_store_cdrom(struct fsg_lun *curlun, struct rw_semaphore *filesem,
 		return ret;
 
 	down_read(filesem);
-	ret = cdrom ? _fsg_store_ro(curlun, true) : 0;
-
-	if (!ret) {
-		curlun->cdrom = cdrom;
-		ret = count;
+	if (fsg_lun_is_open(curlun)) {
+		ret = -EBUSY;
+	} else {
+		ret = cdrom ? _fsg_store_ro(curlun, true) : 0;
+		if (!ret) {
+			curlun->cdrom = cdrom;
+			ret = count;
+		}
 	}
 	up_read(filesem);
 
