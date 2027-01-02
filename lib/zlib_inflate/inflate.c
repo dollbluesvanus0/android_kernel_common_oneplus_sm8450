@@ -179,7 +179,43 @@ static int zlib_inflateSyncPacket(z_streamp strm)
 /* Macros for inflate(): */
 
 /* check function to use adler32() for zlib or crc32() for gzip */
+#if defined(CONFIG_ARM64) && defined(CONFIG_KERNEL_MODE_NEON)
+#include <asm/neon.h>
+#include <asm/simd.h>
+
+asmlinkage u32 zlib_adler32_neon(u32 adler, const u8 *buf, size_t blocks16);
+
+static uLong zlib_adler32_fast(uLong adler, const Byte *buf, uInt len)
+{
+	if (!buf)
+		return 1L;
+
+	/*
+	 * Process in bounded chunks (~64 KiB) so preemption is not disabled
+	 * for long periods during large decompressions, and always fall back
+	 * to scalar zlib_adler32() in contexts where SIMD is unavailable.
+	 */
+	while (len >= 64 && may_use_simd()) {
+		size_t chunk_blocks = min_t(size_t, len >> 4, 4080);
+		size_t chunk_bytes = chunk_blocks << 4;
+
+		kernel_neon_begin();
+		adler = zlib_adler32_neon((u32)adler, buf, chunk_blocks);
+		kernel_neon_end();
+
+		buf += chunk_bytes;
+		len -= chunk_bytes;
+	}
+
+	if (!len)
+		return adler;
+	return zlib_adler32(adler, buf, len);
+}
+
+#define UPDATE(check, buf, len) zlib_adler32_fast(check, buf, len)
+#else
 #define UPDATE(check, buf, len) zlib_adler32(check, buf, len)
+#endif
 
 /* Load registers with state in inflate() for speed */
 #define LOAD() \

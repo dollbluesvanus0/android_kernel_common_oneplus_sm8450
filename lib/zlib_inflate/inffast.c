@@ -4,6 +4,7 @@
  */
 
 #include <linux/zutil.h>
+#include <asm/unaligned.h>
 #include "inftrees.h"
 #include "inflate.h"
 #include "inffast.h"
@@ -237,6 +238,68 @@ void inflate_fast(z_streamp strm, unsigned start)
                     }
                 }
                 else {
+#if defined(CONFIG_64BIT) && defined(CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS)
+                    from = out - dist;          /* copy direct from output */
+                    if (dist >= 8) {
+                        while (len >= 8) {
+                            put_unaligned(get_unaligned((const u64 *)from),
+                                          (u64 *)out);
+                            out += 8;
+                            from += 8;
+                            len -= 8;
+                        }
+                        while (len--)
+                            *out++ = *from++;
+                    } else if (dist == 1) {
+                        u64 pat64 = (u64)from[0] * 0x0101010101010101ULL;
+
+                        while (len >= 8) {
+                            put_unaligned(pat64, (u64 *)out);
+                            out += 8;
+                            len -= 8;
+                        }
+                        while (len--)
+                            *out++ = (unsigned char)pat64;
+                    } else if (dist == 2) {
+                        u16 pat16 = get_unaligned((const u16 *)from);
+                        u64 pat64 = (u64)pat16 | ((u64)pat16 << 16) |
+                                    ((u64)pat16 << 32) | ((u64)pat16 << 48);
+
+                        while (len >= 8) {
+                            put_unaligned(pat64, (u64 *)out);
+                            out += 8;
+                            len -= 8;
+                        }
+                        from = out - 2;
+                        while (len--)
+                            *out++ = *from++;
+                    } else if (dist == 4) {
+                        u32 pat32 = get_unaligned((const u32 *)from);
+                        u64 pat64 = (u64)pat32 | ((u64)pat32 << 32);
+
+                        while (len >= 8) {
+                            put_unaligned(pat64, (u64 *)out);
+                            out += 8;
+                            len -= 8;
+                        }
+                        from = out - 4;
+                        while (len--)
+                            *out++ = *from++;
+                    } else if (dist > 4) {
+                        while (len >= 4) {
+                            put_unaligned(get_unaligned((const u32 *)from),
+                                          (u32 *)out);
+                            out += 4;
+                            from += 4;
+                            len -= 4;
+                        }
+                        while (len--)
+                            *out++ = *from++;
+                    } else {
+                        while (len--)
+                            *out++ = *from++;
+                    }
+#else
 		    unsigned short *sout;
 		    unsigned long loops;
 
@@ -281,6 +344,7 @@ void inflate_fast(z_streamp strm, unsigned start)
 		    }
 		    if (len & 1)
 			*out++ = *from++;
+#endif
                 }
             }
             else if ((op & 64) == 0) {          /* 2nd level distance code */
