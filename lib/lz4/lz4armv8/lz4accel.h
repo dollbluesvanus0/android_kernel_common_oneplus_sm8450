@@ -32,9 +32,12 @@ static inline ssize_t lz4_decompress_asm(
 	int ret;
 
 	kernel_neon_begin();
-	ret = liblz4_decompress_asm_fn[smp_processor_id()](dst_ptr, dst_begin,
-							   dst_end, src_ptr,
-							   src_end, dip);
+	ret = READ_ONCE(liblz4_decompress_asm_fn[smp_processor_id()])(dst_ptr,
+								      dst_begin,
+								      dst_end,
+								      src_ptr,
+								      src_end,
+								      dip);
 	kernel_neon_end();
 	return (ssize_t)ret;
 }

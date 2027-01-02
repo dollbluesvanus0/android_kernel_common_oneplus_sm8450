@@ -55,6 +55,7 @@ static DEFINE_HASHTABLE(SUS_TYPE_HLIST, 10);
 
 struct st_susfs_sus_type_hlist {
 	struct hlist_node                       node;
+	u32                                     type_value;
 };
 
 int susfs_add_sus_type(const char *secctx, u32 type_value) {
@@ -64,10 +65,12 @@ int susfs_add_sus_type(const char *secctx, u32 type_value) {
 
 	mutex_lock(&susfs_mutex_lock_sus_type);
 	hash_for_each_possible_safe(SUS_TYPE_HLIST, tmp_entry, tmp_hlist_node, node, type_value) {
-		SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
-			secctx, type_value);
-		err = -EINVAL;
-		goto unlock;
+		if (tmp_entry->type_value == type_value) {
+			SUSFS_LOGE("secctx '%s', type_value '%u', was added before already\n",
+				secctx, type_value);
+			err = -EINVAL;
+			goto unlock;
+		}
 	}
 
 	new_entry = kzalloc(sizeof(struct st_susfs_sus_type_hlist), GFP_KERNEL);
@@ -76,6 +79,7 @@ int susfs_add_sus_type(const char *secctx, u32 type_value) {
 		goto unlock;
 	}
 
+	new_entry->type_value = type_value;
 	hash_add_rcu(SUS_TYPE_HLIST, &new_entry->node, type_value);
 	SUSFS_LOGI_RL("secctx '%s', type '%u', has been added to SUS_TYPE_HLIST\n",
 					secctx, type_value);
@@ -88,13 +92,14 @@ bool susfs_is_sus_type_rcu(u32 type_value) {
 	struct st_susfs_sus_type_hlist *entry = NULL;
 
 	hash_for_each_possible_rcu(SUS_TYPE_HLIST, entry, node, type_value) {
-		return true;
+		if (entry->type_value == type_value)
+			return true;
 	}
 	return false;
 }
 
 static DEFINE_MUTEX(susfs_mutex_lock_sus_avd_allowed_hlist);
-static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 18);
+static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 16);
 
 struct susfs_sus_av_rule {
 	struct hlist_node node;
@@ -104,18 +109,13 @@ struct susfs_sus_av_rule {
 	u32 orig_avd_allowed;
 };
 
-static inline u32 susfs_av_rule_hash(u32 ssid, u32 tsid, u16 tclass)
+static inline u32 susfs_av_rule_hash(u32 ssid, u32 tsid, u32 tclass)
 {
-	u32 h;
+	u32 h = ssid ^ rol32(tsid, 13) ^ rol32((u32)tclass, 23);
 
-	h = hash_32(ssid, 32);
-	h ^= rol32(hash_32(tsid, 32), 13);
-	h ^= rol32(hash_32((u32)tclass, 32), 19);
-
-	h += h << 13;
-	h ^= h >> 7;
-	h += h << 17;
-	h ^= h >> 5;
+	h ^= h >> 16;
+	h *= 0x85ebca6b;
+	h ^= h >> 13;
 
 	return h;
 }
@@ -129,29 +129,27 @@ int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type, u32 or
 
 	mutex_lock(&susfs_mutex_lock_sus_avd_allowed_hlist);
 
+	key = susfs_av_rule_hash(s_type, t_type, c_type);
+	hash_for_each_possible_safe(SUS_AVD_ALLOWED_HLIST, tmp_entry, tmp_hlist_node, node, key) {
+		if (tmp_entry->s_type == s_type &&
+			tmp_entry->t_type == t_type &&
+			tmp_entry->c_type == c_type)
+		{
+			// Do not apply any new orig_avd_allowed for matched entry.
+			goto unlock;
+		}
+	}
+
 	entry = kzalloc(sizeof(*entry), GFP_ATOMIC);
 	if (!entry) {
 		err = -ENOMEM;
 		goto unlock;
 	}
 
-	key = susfs_av_rule_hash(s_type, t_type, c_type);
-	hash_for_each_possible_safe(SUS_AVD_ALLOWED_HLIST, tmp_entry, tmp_hlist_node, node, key) {
-		if (tmp_entry->s_type == s_type &&
-		    tmp_entry->t_type == t_type &&
-		    tmp_entry->c_type == c_type)
-		{
-			// Do not apply any new orig_avd_allowed for matched entry.
-			kfree(entry);
-			goto unlock;
-		}
-	}
-
 	entry->s_type = s_type;
 	entry->t_type = t_type;
 	entry->c_type = c_type;
 	entry->orig_avd_allowed = orig_avd_allowed;
-
 
 	hash_add_rcu(SUS_AVD_ALLOWED_HLIST, &entry->node, key);
 	SUSFS_LOGI_RL("av_rule '%u %u %u %u' has been added to SUS_AVD_ALLOWED_HLIST\n",
@@ -161,6 +159,7 @@ unlock:
 	return err;
 }
 
+/* callers must be within RCU read-side critical section. */
 void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed)
 {
 	struct susfs_sus_av_rule *entry;
@@ -368,9 +367,13 @@ __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode)
 	uid_t uid = current_uid().val % 100000;
 	struct fuse_inode *fi = NULL;
 
-	if (uid < 10000) {
+	// Make sure we target for user apps only.
+	if (uid < 10000)
 		return false;
-	}
+
+	// Make sure root allowed apps can always see the sus paths.
+	if (!current->seccomp.mode)
+		return false;
 
 	if (!inode->i_mapping) {
 		SUSFS_LOGE("inode->i_mapping is NULL\n");
@@ -811,7 +814,7 @@ bool susfs_is_uid_allowed_for_sus_path(uid_t uid) {
 	struct susfs_sus_path_uid_filter_bitmap *bitmap;
 
 	if (uid >= 90000)
-		return true;
+		return false;
 
 	if (uid < SUSFS_UID_FILTER_MIN_UID ||
 		uid > SUSFS_UID_FILTER_MAX_UID)
@@ -1455,6 +1458,41 @@ void susfs_spoof_cmdline_or_bootconfig(struct seq_file *m) {
 	} while (read_seqretry(&susfs_fake_cmdline_or_bootconfig_seqlock, seq));
 	seq_puts(m, buf);
 	kfree(buf);
+}
+
+/*
+ * Emit fake_cmdline_or_bootconfig into /proc/cmdline only when the buffer
+ * actually uses single-line cmdline syntax. On GKI 5.10 Android 12+, users
+ * normally load a bootconfig-format buffer ("key = \"val\"\\n...") via
+ * CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG for /proc/bootconfig; dumping that raw
+ * into /proc/cmdline would corrupt /proc/cmdline.
+ */
+bool susfs_spoof_cmdline_if_cmdline_format(struct seq_file *m) {
+	unsigned seq;
+	ssize_t ret;
+	size_t len;
+	char *buf = (char *)kmalloc(SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE, GFP_KERNEL);
+
+	if (!buf)
+		return false;
+
+	do {
+		seq = read_seqbegin(&susfs_fake_cmdline_or_bootconfig_seqlock);
+		ret = strscpy(buf, fake_cmdline_or_bootconfig, SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE);
+	} while (read_seqretry(&susfs_fake_cmdline_or_bootconfig_seqlock, seq));
+
+	len = ret < 0 ? SUSFS_FAKE_CMDLINE_OR_BOOTCONFIG_SIZE - 1 : (size_t)ret;
+	while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+		buf[--len] = '\0';
+
+	if (!len || strchr(buf, '\n') || strchr(buf, '\r') || strstr(buf, " = ")) {
+		kfree(buf);
+		return false;
+	}
+
+	seq_puts(m, buf);
+	kfree(buf);
+	return true;
 }
 #endif
 
@@ -2382,9 +2420,9 @@ struct watch_dir {
 	struct fsnotify_mark *mark;
 };
 
-static struct fsnotify_group *g;
+static struct fsnotify_group *susfs_fsnotify_group;
 
-static struct watch_dir g_watch = { .path = "/data/media/0", // we choose the underlying f2fs /data/media/0 instead of the FUSE /sdcard
+static struct watch_dir susfs_watch_dir_data_media_0 = { .path = "/data/media/0", // we choose the underlying f2fs /data/media/0 instead of the FUSE /sdcard
 									.mask = (FS_EVENT_ON_CHILD | FS_ISDIR | FS_OPEN_PERM) };
 
 static int add_mark_on_inode(struct inode *inode, u32 mask,
@@ -2403,17 +2441,17 @@ static void susfs_sdcard_cleanup_fn(struct work_struct *work)
 	SUSFS_LOGI("/sdcard is decrypted\n");
 	SUSFS_LOGI("cleaning up fsnotify sdcard watch\n");
 
-	grp = xchg(&g, NULL);
+	grp = xchg(&susfs_fsnotify_group, NULL);
 	if (grp)
 		fsnotify_destroy_group(grp);
 
-	inode = xchg(&g_watch.inode, NULL);
+	inode = xchg(&susfs_watch_dir_data_media_0.inode, NULL);
 	if (inode)
 		iput(inode);
 
-	if (g_watch.kpath.mnt) {
-		path_put(&g_watch.kpath);
-		memset(&g_watch.kpath, 0, sizeof(g_watch.kpath));
+	if (susfs_watch_dir_data_media_0.kpath.mnt) {
+		path_put(&susfs_watch_dir_data_media_0.kpath);
+		memset(&susfs_watch_dir_data_media_0.kpath, 0, sizeof(susfs_watch_dir_data_media_0.kpath));
 	}
 }
 
@@ -2455,7 +2493,7 @@ static int susfs_handle_sdcard_inode_event(struct fsnotify_mark *mark, u32 mask,
 											const struct qstr *file_name, u32 cookie)
 {
 	if (!file_name || file_name->len != 7 ||
-	    memcmp(file_name->name, "Android", 7))
+		memcmp(file_name->name, "Android", 7))
 		return 0;
 
 	if (test_and_set_bit(0, &sdcard_cleanup_scheduled))
@@ -2480,7 +2518,7 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
 	if (!m)
 		return -ENOMEM;
 
-	fsnotify_init_mark(m, g);
+	fsnotify_init_mark(m, susfs_fsnotify_group);
 	m->mask = mask;
 
 	if (fsnotify_add_inode_mark(m, inode, 0)) {
@@ -2515,15 +2553,15 @@ static int susfs_sdcard_monitor_fn(void *data)
 	INIT_DELAYED_WORK(&sdcard_cleanup_dwork, susfs_sdcard_cleanup_fn);
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
-	g = fsnotify_alloc_group(&fsnotify_ops, 0);
+	susfs_fsnotify_group = fsnotify_alloc_group(&fsnotify_ops, 0);
 #else
-	g = fsnotify_alloc_group(&fsnotify_ops);
+	susfs_fsnotify_group = fsnotify_alloc_group(&fsnotify_ops);
 #endif
-	if (IS_ERR(g)) {
-		return PTR_ERR(g);
+	if (IS_ERR(susfs_fsnotify_group)) {
+		return PTR_ERR(susfs_fsnotify_group);
 	}
 
-	ret = watch_one_dir(&g_watch);
+	ret = watch_one_dir(&susfs_watch_dir_data_media_0);
 
 	SUSFS_LOGI("ret: %d\n", ret);
 
@@ -2540,7 +2578,7 @@ void susfs_start_sdcard_monitor_fn(void) {
 }
 
 // - defer extra susfs works to workqueue after do_umount in ksu_handle_setresuid()
-//   so that we do not block there and reduce the risk of time side channel as much as possible.
+//	 so that we do not block there and reduce the risk of time side channel as much as possible.
 struct work_struct susfs_extra_works;
 static void susfs_run_extra_works(struct work_struct *work) {
 	if (!ksu_cred)
@@ -2551,7 +2589,7 @@ static void susfs_run_extra_works(struct work_struct *work) {
 }
 
 /* susfs_init */
-void susfs_init(void) {\
+void susfs_init(void) {
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");

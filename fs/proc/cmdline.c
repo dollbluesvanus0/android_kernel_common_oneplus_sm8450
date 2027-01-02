@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/fs.h>
 #include <linux/init.h>
+#include <linux/jump_label.h>
 #include <linux/kernel.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/string.h>
 
 #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+extern struct static_key_false susfs_is_fake_cmdline_or_bootconfig_buffer_set;
+extern bool susfs_spoof_cmdline_if_cmdline_format(struct seq_file *m);
+
 struct cmdline_spoof_rule {
 	const char *prefix;
 	size_t prefix_len;
@@ -53,6 +57,7 @@ static const char *find_cmdline_replacement(const char *tok, size_t tok_len)
 	}
 	return NULL;
 }
+
 struct cmdline_strip_rule {
 	const char *token;
 	size_t token_len;
@@ -62,6 +67,10 @@ static const struct cmdline_strip_rule cmdline_strip_rules[] = {
 	{
 		.token = "mitigations=off",
 		.token_len = sizeof("mitigations=off") - 1,
+	},
+	{
+		.token = "init_on_alloc=0",
+		.token_len = sizeof("init_on_alloc=0") - 1,
 	},
 	{
 		.token = "kasan=off",
@@ -100,6 +109,12 @@ static int cmdline_proc_show(struct seq_file *m, void *v)
 #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
 	const char *p = saved_command_line;
 	bool emitted = false;
+
+	if (static_branch_unlikely(&susfs_is_fake_cmdline_or_bootconfig_buffer_set) &&
+	    susfs_spoof_cmdline_if_cmdline_format(m)) {
+		seq_putc(m, '\n');
+		return 0;
+	}
 
 	while (*p) {
 		const char *tok;

@@ -9,37 +9,42 @@ on:
   workflow_dispatch:
     inputs:
       ksu_variant:
-        description: 'KernelSU variant (official = tiann/KernelSU, next = KernelSU-Next, none = stock)'
+        description: 'KernelSU variant (sukisu = SukiSU-Ultra + built-in SUSFS, official = tiann/KernelSU, none = stock)'
         required: true
-        default: 'official'
+        default: 'sukisu'
         type: choice
         options:
+          - sukisu
           - official
-          - next
           - none
+      ksu_repo:
+        description: 'Optional override git URL for KernelSU/SukiSU (defaults to Forgejo shirkneko/SukiSU for sukisu, tiann/KernelSU for official)'
+        required: false
+        default: ''
+        type: string
       ksu_ref:
-        description: 'Optional KernelSU tag/branch/commit (defaults to v3.3.2 with SUSFS, or latest tag without SUSFS)'
+        description: 'Optional KernelSU/SukiSU commit SHA/tag/branch (defaults to verified SHA 6ab9d653... for sukisu, v3.3.2 for official+SUSFS)'
         required: false
         default: ''
         type: string
       enable_susfs:
-        description: 'Enable SUSFS v2.4.0 root hiding patches (requires ksu_variant=official)'
+        description: 'Enable SUSFS v2.4.0 root hiding (ignored when ksu_variant=none)'
         required: false
         default: true
         type: boolean
       susfs_ref:
-        description: 'Commit/ref in simonpunk/susfs4ksu (branch gki-android12-5.10)'
+        description: 'Commit SHA/ref in simonpunk/susfs4ksu (branch gki-android12-5.10)'
         required: false
-        default: '784ac9e6'
+        default: 'ce00156362275b24b1f65965af32120c4ba3ad90'
         type: string
       lto:
-        description: 'Clang LTO mode (full matches stock GKI boot.img)'
+        description: 'Clang LTO mode (thin matches build-38 and builds faster while preserving CFI/KMI; full matches stock boot.img)'
         required: true
-        default: 'full'
+        default: 'thin'
         type: choice
         options:
-          - full
           - thin
+          - full
           - none
       kernel_suffix:
         description: 'Optional suffix appended after -android12-9-o-g<sha> (e.g. -custom)'
@@ -57,9 +62,9 @@ on:
         default: true
         type: boolean
       disable_mitigations:
-        description: 'Append mitigations=off to kernel CMDLINE (disables CPU Spectre/Meltdown/SSBD mitigations)'
+        description: 'Append mitigations=off to kernel CMDLINE (false recommended for daily use on EOL 5.10)'
         required: false
-        default: true
+        default: false
         type: boolean
       enable_susfs_log:
         description: 'Enable SUSFS kernel dmesg logging (keep false for stealth/release builds)'
@@ -67,9 +72,14 @@ on:
         default: false
         type: boolean
       vendor_ref:
-        description: 'Branch/tag in OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8450'
+        description: 'Commit SHA/branch/tag in OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8450'
         required: false
-        default: 'oneplus/sm8450_b_16.0_oneplus_10_pro'
+        default: '835109f6cf48dbae09b68ef072bfecbf48e15064'
+        type: string
+      baseline_symvers_url:
+        description: 'Optional HTTPS URL to a baseline Module.symvers for strict KMI CRC regression checking'
+        required: false
+        default: ''
         type: string
 
 permissions:
@@ -81,7 +91,7 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Free disk space & add swap for FullLTO
+      - name: Free disk space & add swap for LTO
         run: |
           sudo rm -rf \
             /usr/share/dotnet \
@@ -126,28 +136,56 @@ jobs:
             zstd
 
       - name: Checkout kernel source
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: kernel_platform/common
           fetch-depth: 1
 
+      - name: Cache companion OnePlus/Oplus SM8450 modules & vendor source
+        id: cache-vendor
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            vendor
+            kernel_platform/oplus
+          key: oneplus-sm8450-vendor-${{ inputs.vendor_ref || '835109f6cf48dbae09b68ef072bfecbf48e15064' }}
+
       - name: Fetch companion OnePlus/Oplus SM8450 modules & vendor source
         env:
-          VENDOR_REF: ${{ inputs.vendor_ref || 'oneplus/sm8450_b_16.0_oneplus_10_pro' }}
+          VENDOR_REF: ${{ inputs.vendor_ref || '835109f6cf48dbae09b68ef072bfecbf48e15064' }}
+          VENDOR_CACHE_HIT: ${{ steps.cache-vendor.outputs.cache-hit }}
         run: |
-          git clone --depth=1 --single-branch \
-            --branch "${VENDOR_REF}" \
-            https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8450.git \
-            vendor-source-tmp
-          mv vendor-source-tmp/vendor "${GITHUB_WORKSPACE}/vendor"
-          mv vendor-source-tmp/kernel_platform/oplus "${GITHUB_WORKSPACE}/kernel_platform/oplus"
-          rm -rf vendor-source-tmp
+          set -euo pipefail
+          if [ "${VENDOR_CACHE_HIT}" != "true" ]; then
+            VENDOR_REPO="https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8450.git"
+            VENDOR_FALLBACK_BRANCH="oneplus/sm8450_b_16.0_oneplus_10_pro"
+            rm -rf vendor-source-tmp "${GITHUB_WORKSPACE}/vendor" "${GITHUB_WORKSPACE}/kernel_platform/oplus"
+            if [[ "${VENDOR_REF}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              git init vendor-source-tmp
+              git -C vendor-source-tmp remote add origin "${VENDOR_REPO}"
+              if git -C vendor-source-tmp fetch --depth=1 origin "${VENDOR_REF}"; then
+                git -C vendor-source-tmp checkout --detach FETCH_HEAD
+              else
+                rm -rf vendor-source-tmp
+                git clone --single-branch --branch "${VENDOR_FALLBACK_BRANCH}" "${VENDOR_REPO}" vendor-source-tmp
+                git -C vendor-source-tmp checkout --detach "${VENDOR_REF}"
+              fi
+            else
+              git clone --depth=1 --single-branch --branch "${VENDOR_REF}" "${VENDOR_REPO}" vendor-source-tmp
+            fi
+            echo "Vendor modules HEAD: $(git -C vendor-source-tmp rev-parse HEAD)"
+            mv vendor-source-tmp/vendor "${GITHUB_WORKSPACE}/vendor"
+            mv vendor-source-tmp/kernel_platform/oplus "${GITHUB_WORKSPACE}/kernel_platform/oplus"
+            rm -rf vendor-source-tmp
+          else
+            echo "Restored companion OnePlus/Oplus SM8450 vendor source from cache (${VENDOR_REF})."
+          fi
           test -f "${GITHUB_WORKSPACE}/kernel_platform/common/drivers/soc/oplus/storage/Kconfig"
           test -f "${GITHUB_WORKSPACE}/kernel_platform/common/kernel/oplus_cpu/sched/Kconfig"
 
       - name: Cache AOSP Clang r416183b
         id: cache-clang
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: toolchain/clang
           key: aosp-clang-r416183b-linux-x86
@@ -166,28 +204,87 @@ jobs:
           "${GITHUB_WORKSPACE}/toolchain/clang/bin/ld.lld" --version
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ccache
-          key: ccache-gki-${{ inputs.lto || 'full' }}-${{ github.sha }}
+          key: ccache-gki-${{ inputs.lto || 'thin' }}-${{ github.sha }}
           restore-keys: |
-            ccache-gki-${{ inputs.lto || 'full' }}-
+            ccache-gki-${{ inputs.lto || 'thin' }}-
 
       - name: Configure and build GKI kernel
         id: build
         working-directory: kernel_platform/common
         env:
-          KSU_VARIANT: ${{ inputs.ksu_variant || 'official' }}
+          KSU_VARIANT: ${{ inputs.ksu_variant || 'sukisu' }}
+          KSU_REPO: ${{ inputs.ksu_repo || '' }}
           KSU_REF: ${{ inputs.ksu_ref || '' }}
           ENABLE_SUSFS: ${{ (github.event_name == 'workflow_dispatch' && !inputs.enable_susfs) && 'false' || 'true' }}
-          SUSFS_REF: ${{ inputs.susfs_ref || '784ac9e6' }}
+          SUSFS_REF: ${{ inputs.susfs_ref || 'ce00156362275b24b1f65965af32120c4ba3ad90' }}
           ENABLE_SUSFS_LOG: ${{ (github.event_name == 'workflow_dispatch' && inputs.enable_susfs_log) && 'true' || 'false' }}
-          LTO_MODE: ${{ inputs.lto || 'full' }}
+          LTO_MODE: ${{ inputs.lto || 'thin' }}
           KERNEL_SUFFIX: ${{ inputs.kernel_suffix || '' }}
           BUILD_IMAGE_LZ4: ${{ inputs.build_image_lz4 || false }}
-          DISABLE_MITIGATIONS: ${{ (github.event_name == 'workflow_dispatch' && !inputs.disable_mitigations) && 'false' || 'true' }}
+          DISABLE_MITIGATIONS: ${{ (github.event_name == 'workflow_dispatch' && inputs.disable_mitigations) && 'true' || 'false' }}
         run: |
           set -euo pipefail
+
+          clone_ref() {
+            local repo="$1"
+            local dest="$2"
+            local ref="$3"
+            local fallback_branch="$4"
+            rm -rf "${dest}"
+            if [[ "${ref}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              git init "${dest}"
+              git -C "${dest}" remote add origin "${repo}"
+              if git -C "${dest}" fetch --depth=1 origin "${ref}"; then
+                git -C "${dest}" checkout --detach FETCH_HEAD
+              else
+                rm -rf "${dest}"
+                if [ -n "${fallback_branch}" ]; then
+                  git clone --single-branch --branch "${fallback_branch}" "${repo}" "${dest}"
+                else
+                  git clone "${repo}" "${dest}"
+                fi
+                git -C "${dest}" checkout --detach "${ref}"
+              fi
+            elif [ -n "${ref}" ]; then
+              if ! git clone --depth=1 --branch "${ref}" "${repo}" "${dest}"; then
+                rm -rf "${dest}"
+                if [ -n "${fallback_branch}" ]; then
+                  git clone --single-branch --branch "${fallback_branch}" "${repo}" "${dest}"
+                else
+                  git clone "${repo}" "${dest}"
+                fi
+                git -C "${dest}" checkout --detach "${ref}"
+              fi
+            elif [ -n "${fallback_branch}" ]; then
+              git clone --depth=1 --single-branch --branch "${fallback_branch}" "${repo}" "${dest}"
+            else
+              git clone --depth=1 "${repo}" "${dest}"
+            fi
+          }
+
+          wire_kernelsu_tree() {
+            test -f KernelSU/kernel/Kconfig
+            test -f KernelSU/kernel/Makefile
+            ln -sfn "../KernelSU/kernel" "drivers/kernelsu"
+            if ! grep -q "kernelsu" drivers/Makefile; then
+              printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+            fi
+            python3 -c '
+          import pathlib
+          p = pathlib.Path("drivers/Kconfig")
+          txt = p.read_text(encoding="utf-8")
+          needle = "source \"drivers/kernelsu/Kconfig\""
+          if needle not in txt:
+              idx = txt.rfind("endmenu")
+              assert idx != -1, "endmenu not found in drivers/Kconfig"
+              txt = txt[:idx] + needle + "\n" + txt[idx:]
+              p.write_text(txt, encoding="utf-8")
+          '
+          }
+
           mkdir -p "${GITHUB_WORKSPACE}/ccache-bin"
           ln -sf "$(command -v ccache)" "${GITHUB_WORKSPACE}/ccache-bin/clang"
           ln -sf "$(command -v ccache)" "${GITHUB_WORKSPACE}/ccache-bin/clang++"
@@ -215,31 +312,49 @@ jobs:
           fi
           echo "SCMVERSION=$(cat .scmversion)"
 
-          # Integrate KernelSU and optional SUSFS
+          # Integrate KernelSU / SukiSU-Ultra via direct pinned git clone (no curl | bash).
           KSU_TAG=""
+          RESOLVED_KSU_REF=""
           if [ "${KSU_VARIANT}" = "none" ]; then
             ENABLE_SUSFS="false"
-          elif [ "${KSU_VARIANT}" = "next" ] && [ "${ENABLE_SUSFS}" = "true" ]; then
-            echo "ERROR: enable_susfs=true in this workflow uses simonpunk/susfs4ksu 10_enable_susfs_for_ksu.patch which targets official tiann/KernelSU (ksu_variant=official). Set ksu_variant=official or enable_susfs=false."
-            exit 1
+          elif [ "${KSU_VARIANT}" = "sukisu" ]; then
+            if [ -z "${KSU_REPO}" ]; then
+              KSU_REPO="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
+            fi
+            if [ -z "${KSU_REF}" ]; then
+              KSU_REF="6ab9d65343882dca2c70ffa2555cc227823cf31b"
+            fi
+            echo "Cloning SukiSU-Ultra (builtin) from ${KSU_REPO} @ ${KSU_REF}..."
+            # Note: KernelSU/kernel/kbuild-config/version.mk runs git fetch --unshallow and a
+            # Forgejo API query with automatic fallback to local commit count.
+            clone_ref "${KSU_REPO}" KernelSU "${KSU_REF}" "builtin"
+            RESOLVED_KSU_REF="$(git -C KernelSU rev-parse HEAD)"
+            echo "SukiSU HEAD: ${RESOLVED_KSU_REF}"
+            wire_kernelsu_tree
+            if [ "${ENABLE_SUSFS}" = "true" ]; then
+              echo "SukiSU builtin already integrates SUSFS hooks; cloning susfs4ksu (${SUSFS_REF}) for module packaging..."
+              clone_ref "https://gitlab.com/simonpunk/susfs4ksu.git" "${GITHUB_WORKSPACE}/susfs4ksu" "${SUSFS_REF}" "gki-android12-5.10"
+              echo "susfs4ksu HEAD: $(git -C "${GITHUB_WORKSPACE}/susfs4ksu" rev-parse HEAD)"
+              KSU_TAG="SukiSU-SUSFS"
+            else
+              KSU_TAG="SukiSU"
+            fi
           elif [ "${KSU_VARIANT}" = "official" ]; then
-            echo "Integrating official tiann/KernelSU..."
+            if [ -z "${KSU_REPO}" ]; then
+              KSU_REPO="https://github.com/tiann/KernelSU.git"
+            fi
             if [ "${ENABLE_SUSFS}" = "true" ] && [ -z "${KSU_REF}" ]; then
               KSU_REF="v3.3.2"
             fi
-            if [ -n "${KSU_REF}" ]; then
-              curl -fsSL "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_REF}/kernel/setup.sh" | bash -s "${KSU_REF}"
-            else
-              curl -fsSL "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s
-            fi
-            echo "KernelSU HEAD: $(git -C KernelSU rev-parse --short HEAD)"
+            echo "Cloning official tiann/KernelSU from ${KSU_REPO} @ ${KSU_REF:-HEAD}..."
+            clone_ref "${KSU_REPO}" KernelSU "${KSU_REF}" ""
+            RESOLVED_KSU_REF="$(git -C KernelSU rev-parse HEAD)"
+            echo "KernelSU HEAD: ${RESOLVED_KSU_REF}"
+            wire_kernelsu_tree
             if [ "${ENABLE_SUSFS}" = "true" ]; then
               echo "Applying SUSFS KernelSU patch (${SUSFS_REF})..."
-              rm -rf "${GITHUB_WORKSPACE}/susfs4ksu"
-              git clone --single-branch --branch gki-android12-5.10 \
-                https://gitlab.com/simonpunk/susfs4ksu.git \
-                "${GITHUB_WORKSPACE}/susfs4ksu"
-              git -C "${GITHUB_WORKSPACE}/susfs4ksu" checkout "${SUSFS_REF}"
+              clone_ref "https://gitlab.com/simonpunk/susfs4ksu.git" "${GITHUB_WORKSPACE}/susfs4ksu" "${SUSFS_REF}" "gki-android12-5.10"
+              echo "susfs4ksu HEAD: $(git -C "${GITHUB_WORKSPACE}/susfs4ksu" rev-parse HEAD)"
               if git -C KernelSU apply --check "${GITHUB_WORKSPACE}/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" 2>/dev/null; then
                 git -C KernelSU apply "${GITHUB_WORKSPACE}/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
               else
@@ -250,16 +365,9 @@ jobs:
             else
               KSU_TAG="KSU"
             fi
-          elif [ "${KSU_VARIANT}" = "next" ]; then
-            echo "Integrating KernelSU-Next..."
-            if [ -n "${KSU_REF}" ]; then
-              curl -fsSL "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/dev/kernel/setup.sh" | bash -s "${KSU_REF}"
-            else
-              curl -fsSL "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/dev/kernel/setup.sh" | bash -s
-            fi
-            KSU_TAG="KSUN"
           fi
           echo "ksu_tag=${KSU_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "ksu_resolved_ref=${RESOLVED_KSU_REF}" >> "${GITHUB_OUTPUT}"
           echo "enable_susfs=${ENABLE_SUSFS}" >> "${GITHUB_OUTPUT}"
 
           MAKE_ARGS=(
@@ -293,16 +401,39 @@ jobs:
           fi
           echo "disable_mitigations=${DISABLE_MITIGATIONS}" >> "${GITHUB_OUTPUT}"
 
-          # KMI-safe network (BBR, CAKE, TTL/HL, IP_SET, IPv6 NAT, TPROXY), tmpfs xattr/ACL, F2FS LZ4HC/ZSTD, & EROFS LZMA extras
+          # KMI-safe network (BBR, Westwood, CAKE, TTL/HL, IP_SET, IPv6 NAT, TPROXY, connbytes/ah/TCPOPTSTRIP),
+          # ARM64 CE/NEON crypto, power-efficient workqueues, tmpfs xattr/ACL, F2FS LZ4HC/ZSTD,
+          # Boeffla Wakelock Blocker, & EROFS LZMA extras.
+          # Note: PID_NS and USER_NS remain intentionally disabled pending full Module.symvers CRC proof
+          # and because USER_NS expands the unprivileged attack surface on EOL 5.10.
           ./scripts/config --file out/.config \
-            -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC -e TCP_CONG_BBR -e DEFAULT_BBR -e NET_SCH_DEFAULT -e DEFAULT_FQ -e NET_SCH_CAKE \
-            -e NETFILTER_ADVANCED -e IP_NF_MANGLE -e IP6_NF_MANGLE -e NETFILTER_XT_TARGET_HL -e IP_NF_TARGET_TTL -e IP6_NF_TARGET_HL -e NETFILTER_XT_TARGET_TPROXY -e IP_SET -e NETFILTER_XT_SET -e IP_SET_BITMAP_IP -e IP_SET_BITMAP_IPMAC -e IP_SET_BITMAP_PORT -e IP_SET_HASH_IP -e IP_SET_HASH_IPMARK -e IP_SET_HASH_IPPORT -e IP_SET_HASH_IPPORTIP -e IP_SET_HASH_IPPORTNET -e IP_SET_HASH_IPMAC -e IP_SET_HASH_MAC -e IP_SET_HASH_NETPORTNET -e IP_SET_HASH_NET -e IP_SET_HASH_NETNET -e IP_SET_HASH_NETPORT -e IP_SET_HASH_NETIFACE -e IP_SET_LIST_SET -e NF_NAT -e IP6_NF_NAT -e IP6_NF_TARGET_MASQUERADE \
+            -e WQ_POWER_EFFICIENT_DEFAULT \
+            -e BOEFFLA_WL_BLOCKER \
+            -e CRC_T10DIF \
+            -e CRYPTO_NHPOLY1305_NEON -e CRYPTO_GHASH_ARM64_CE -e CRYPTO_AES_ARM64_CE_CCM \
+            -e CRYPTO_SHA1_ARM64_CE -e CRYPTO_SHA512_ARM64_CE -e CRYPTO_SHA3_ARM64 \
+            -e CRYPTO_CRCT10DIF_ARM64_CE -e CRYPTO_POLY1305_NEON -e CRYPTO_CHACHA20_NEON \
+            -e CRYPTO_AES_ARM64_NEON_BLK \
+            -e TCP_CONG_ADVANCED -e TCP_CONG_CUBIC -e TCP_CONG_BBR -e TCP_CONG_WESTWOOD -e DEFAULT_BBR \
+            -e NET_SCH_DEFAULT -e DEFAULT_FQ -e NET_SCH_CAKE \
+            -e NETFILTER_ADVANCED -e IP_NF_MANGLE -e IP6_NF_MANGLE \
+            -e NETFILTER_XT_MATCH_CONNBYTES -e IP_NF_MATCH_AH -e NETFILTER_XT_TARGET_TCPOPTSTRIP \
+            -e NETFILTER_XT_TARGET_HL -e IP_NF_TARGET_TTL -e IP6_NF_TARGET_HL -e NETFILTER_XT_TARGET_TPROXY \
+            -e IP_SET -e NETFILTER_XT_SET -e IP_SET_BITMAP_IP -e IP_SET_BITMAP_IPMAC -e IP_SET_BITMAP_PORT \
+            -e IP_SET_HASH_IP -e IP_SET_HASH_IPMARK -e IP_SET_HASH_IPPORT -e IP_SET_HASH_IPPORTIP \
+            -e IP_SET_HASH_IPPORTNET -e IP_SET_HASH_IPMAC -e IP_SET_HASH_MAC -e IP_SET_HASH_NETPORTNET \
+            -e IP_SET_HASH_NET -e IP_SET_HASH_NETNET -e IP_SET_HASH_NETPORT -e IP_SET_HASH_NETIFACE \
+            -e IP_SET_LIST_SET -e NF_NAT -e IP6_NF_NAT -e IP6_NF_TARGET_MASQUERADE \
             -e TMPFS_XATTR -e TMPFS_POSIX_ACL \
             -e F2FS_FS_LZ4HC -e F2FS_FS_ZSTD \
             -e EROFS_FS_ZIP -e EROFS_FS_ZIP_LZMA
 
           if [ "${KSU_VARIANT}" != "none" ]; then
             ./scripts/config --file out/.config -e KSU
+            if [ "${KSU_VARIANT}" = "sukisu" ]; then
+              # Forgejo SukiSU builtin defaults CONFIG_KPM=y; keep disabled for stability/attack surface.
+              ./scripts/config --file out/.config -d KPM
+            fi
             if [ "${ENABLE_SUSFS}" = "true" ]; then
               ./scripts/config --file out/.config \
                 -e KSU_SUSFS \
@@ -315,6 +446,9 @@ jobs:
                 -e KSU_SUSFS_OPEN_REDIRECT \
                 -e KSU_SUSFS_SUS_MAP \
                 -e KSU_SUSFS_PRIORITY_UID_FILTER
+              if [ "${KSU_VARIANT}" = "sukisu" ]; then
+                ./scripts/config --file out/.config -e KSU_SUSFS_INLINE_HOOK
+              fi
               if [ "${ENABLE_SUSFS_LOG}" = "true" ]; then
                 ./scripts/config --file out/.config -e KSU_SUSFS_ENABLE_LOG
               else
@@ -349,10 +483,15 @@ jobs:
 
           for sym in \
             WIREGUARD CFI_CLANG EXFAT_FS CRYPTO_ZSTD CRYPTO_LZ4 \
+            CRC_T10DIF CRYPTO_NHPOLY1305_NEON CRYPTO_GHASH_ARM64_CE CRYPTO_AES_ARM64_CE_CCM \
+            CRYPTO_SHA1_ARM64_CE CRYPTO_SHA512_ARM64_CE CRYPTO_SHA3_ARM64 CRYPTO_CRCT10DIF_ARM64_CE \
+            CRYPTO_POLY1305_NEON CRYPTO_CHACHA20_NEON CRYPTO_AES_ARM64_NEON_BLK \
+            WQ_POWER_EFFICIENT_DEFAULT BOEFFLA_WL_BLOCKER \
             DEBUG_LIST PAGE_OWNER KASAN_HW_TAGS SCHEDSTATS HZ_250 \
             DEBUG_FS_ALLOW_ALL \
             NET_SCH_FQ NET_SCH_FQ_CODEL DEFAULT_FQ NET_SCH_CAKE \
-            TCP_CONG_BBR TCP_CONG_CUBIC DEFAULT_BBR \
+            TCP_CONG_BBR TCP_CONG_CUBIC TCP_CONG_WESTWOOD DEFAULT_BBR \
+            NETFILTER_XT_MATCH_CONNBYTES IP_NF_MATCH_AH NETFILTER_XT_TARGET_TCPOPTSTRIP \
             NETFILTER_XT_TARGET_HL IP_NF_TARGET_TTL IP6_NF_TARGET_HL \
             IP_SET NETFILTER_XT_SET IP_SET_HASH_IP IP_SET_HASH_NET \
             NETFILTER_XT_TARGET_TPROXY IP6_NF_NAT IP6_NF_TARGET_MASQUERADE \
@@ -374,6 +513,7 @@ jobs:
           for sym in \
             DEBUG_FS_DISALLOW_MOUNT \
             INIT_ON_ALLOC_DEFAULT_ON \
+            PID_NS USER_NS \
             UBSAN UBSAN_TRAP UBSAN_LOCAL_BOUNDS UBSAN_BOUNDS UBSAN_ARRAY_BOUNDS UBSAN_SANITIZE_ALL; do
             if grep -q "^CONFIG_${sym}=y$" out/.config; then
               echo "ERROR: Unexpected CONFIG_${sym}=y in out/.config"
@@ -388,10 +528,17 @@ jobs:
           grep -q '^CONFIG_CMDLINE=".*msm_rtb\.filter=0x0' out/.config
           if [ "${DISABLE_MITIGATIONS}" = "true" ]; then
             grep -q '^CONFIG_CMDLINE=".*mitigations=off' out/.config
+          elif grep -q '^CONFIG_CMDLINE=".*mitigations=off' out/.config; then
+            echo "ERROR: Unexpected mitigations=off in CONFIG_CMDLINE when disable_mitigations=false"
+            exit 1
           fi
 
           if [ "${KSU_VARIANT}" != "none" ]; then
             grep -q "^CONFIG_KSU=y$" out/.config
+            if [ "${KSU_VARIANT}" = "sukisu" ] && grep -q "^CONFIG_KPM=y$" out/.config; then
+              echo "ERROR: Unexpected CONFIG_KPM=y in out/.config"
+              exit 1
+            fi
             if [ "${ENABLE_SUSFS}" = "true" ]; then
               grep -q "^CONFIG_KSU_SUSFS=y$" out/.config
               grep -q "^CONFIG_KSU_SUSFS_SUS_PATH=y$" out/.config
@@ -403,6 +550,9 @@ jobs:
               grep -q "^CONFIG_KSU_SUSFS_OPEN_REDIRECT=y$" out/.config
               grep -q "^CONFIG_KSU_SUSFS_SUS_MAP=y$" out/.config
               grep -q "^CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y$" out/.config
+              if [ "${KSU_VARIANT}" = "sukisu" ]; then
+                grep -q "^CONFIG_KSU_SUSFS_INLINE_HOOK=y$" out/.config
+              fi
               if [ "${ENABLE_SUSFS_LOG}" != "true" ]; then
                 if grep -q "^CONFIG_KSU_SUSFS_ENABLE_LOG=y$" out/.config; then
                   echo "ERROR: Unexpected CONFIG_KSU_SUSFS_ENABLE_LOG=y in out/.config"
@@ -429,6 +579,84 @@ jobs:
 
           ls -lh out/arch/arm64/boot/Image*
           file out/arch/arm64/boot/Image
+
+      - name: Check for stray trace_printk usage
+        working-directory: kernel_platform/common
+        run: |
+          set -euo pipefail
+          # Note: CONFIG_STOP_SHIP_TRACEPRINTK does not exist in Linux 5.10 Kconfig.
+          # Check custom/patched files strictly, and warn if __trace_printk_fmt is non-empty in System.map.
+          python3 -c '
+          import pathlib, re, sys
+          pat = re.compile(r"\b(?:trace_printk|trace_puts|ftrace_vprintk)\s*\(")
+          files = [
+              "fs/susfs.c",
+              "fs/proc/cmdline.c",
+              "fs/proc/bootconfig.c",
+              "drivers/base/power/boeffla_wl_blocker.c",
+              "drivers/base/power/wakeup.c",
+              "mm/damon/reclaim.c",
+              "lib/lz4/lz4armv8/lz4accel.c",
+          ]
+          hits = []
+          for rel in files:
+              p = pathlib.Path(rel)
+              if not p.is_file():
+                  continue
+              for idx, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                  s = line.lstrip()
+                  if s.startswith(("//", "/*", "*")):
+                      continue
+                  if pat.search(line):
+                      hits.append(f"{rel}:{idx}: {line.strip()}")
+          if hits:
+              print("ERROR: stray trace_printk call(s) found:", file=sys.stderr)
+              for h in hits:
+                  print("  " + h, file=sys.stderr)
+              sys.exit(1)
+          print("PASS: no stray trace_printk calls in custom/patched kernel files.")
+          '
+          if [ -f out/System.map ]; then
+            START_ADDR="$(awk '$3 == "__start___trace_bprintk_fmt" {print $1}' out/System.map | head -n1)"
+            STOP_ADDR="$(awk '$3 == "__stop___trace_bprintk_fmt" {print $1}' out/System.map | head -n1)"
+            if [ -n "${START_ADDR}" ] && [ -n "${STOP_ADDR}" ]; then
+              if [ "${START_ADDR}" != "${STOP_ADDR}" ]; then
+                echo "::warning::Non-empty __trace_printk_fmt section in out/System.map (${START_ADDR}..${STOP_ADDR}); inspect for stray trace_printk calls."
+              else
+                echo "PASS: __trace_printk_fmt section is empty (${START_ADDR})."
+              fi
+            fi
+          fi
+
+      - name: Check KMI Module.symvers CRCs
+        working-directory: kernel_platform/common
+        env:
+          BASELINE_SYMVERS_URL: ${{ inputs.baseline_symvers_url || '' }}
+        run: |
+          set -euo pipefail
+          BASELINE_PATH=""
+          if [ -n "${BASELINE_SYMVERS_URL}" ]; then
+            BASELINE_PATH="${GITHUB_WORKSPACE}/baseline-Module.symvers"
+            curl -fsSL "${BASELINE_SYMVERS_URL}" -o "${BASELINE_PATH}"
+          fi
+          python3 scripts/check-kmi-crc.py \
+            --baseline "${BASELINE_PATH}" \
+            --current out/Module.symvers \
+            --symbol-list android/abi_gki_aarch64_oplus \
+            --symbol-list android/abi_gki_aarch64_qcom
+
+      - name: Upload kernel diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kernel-diagnostics-${{ steps.build.outputs.build_date || github.run_id }}
+          path: |
+            kernel_platform/common/out/.config
+            kernel_platform/common/out/Module.symvers
+            kernel_platform/common/out/System.map
+            kernel_platform/common/out/include/config/kernel.release
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Package flashable AnyKernel3 ZIP
         id: package
@@ -475,7 +703,7 @@ jobs:
           unzip -l "${GITHUB_WORKSPACE}/release-assets/${ZIP_NAME}"
 
       - name: Upload AnyKernel3 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: AnyKernel3-RealmeGT2Pro-${{ steps.build.outputs.ksu_tag || 'Stock' }}-${{ steps.build.outputs.kernel_release }}-${{ steps.build.outputs.build_date }}
           path: ak3-stage
@@ -483,7 +711,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload raw kernel Image artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kernel-image-${{ steps.build.outputs.build_date }}
           path: |
@@ -494,7 +722,7 @@ jobs:
 
       - name: Package SUSFS KernelSU module ZIP
         id: package-susfs
-        if: steps.build.outputs.enable_susfs == 'true' && steps.build.outputs.ksu_tag == 'KSU-SUSFS'
+        if: steps.build.outputs.enable_susfs == 'true' && (steps.build.outputs.ksu_tag == 'SukiSU-SUSFS' || steps.build.outputs.ksu_tag == 'KSU-SUSFS')
         working-directory: susfs4ksu
         run: |
           set -euo pipefail
@@ -508,8 +736,8 @@ jobs:
           unzip -l "${MODULE_PATH}"
 
       - name: Upload SUSFS KernelSU module artifact
-        if: steps.build.outputs.enable_susfs == 'true' && steps.build.outputs.ksu_tag == 'KSU-SUSFS'
-        uses: actions/upload-artifact@v4
+        if: steps.build.outputs.enable_susfs == 'true' && (steps.build.outputs.ksu_tag == 'SukiSU-SUSFS' || steps.build.outputs.ksu_tag == 'KSU-SUSFS')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: susfs4ksu-module-${{ steps.build.outputs.build_date }}
           path: susfs4ksu/ksu_module_susfs
@@ -527,18 +755,20 @@ jobs:
 
       - name: Publish GitHub Release
         if: ${{ github.event_name == 'push' || inputs.create_release }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: build-${{ github.run_number }}-${{ steps.build.outputs.build_date }}
           name: Realme GT 2 Pro Kernel ${{ steps.build.outputs.kernel_release }}
-          prerelease: ${{ steps.build.outputs.enable_susfs != 'true' || steps.build.outputs.ksu_tag != 'KSU-SUSFS' }}
+          prerelease: ${{ steps.build.outputs.enable_susfs != 'true' || (steps.build.outputs.ksu_tag != 'SukiSU-SUSFS' && steps.build.outputs.ksu_tag != 'KSU-SUSFS') }}
           body: |
-            - **Device:** Realme GT 2 Pro / SM8450 (GKI 5.10 LTS)
+            - **Device:** Realme GT 2 Pro / SM8450 (GKI 5.10.276 LTS — upstream EOL, ASB backports maintained)
             - **Kernel Release:** `${{ steps.build.outputs.kernel_release }}`
-            - **SUSFS:** `${{ steps.build.outputs.enable_susfs }}`
-            - **LTO:** `${{ inputs.lto || 'full' }}`
+            - **Root Variant:** `${{ inputs.ksu_variant || 'sukisu' }}` (`${{ steps.build.outputs.ksu_resolved_ref || 'none' }}`)
+            - **SUSFS v2.4.0:** `${{ steps.build.outputs.enable_susfs }}` (`${{ inputs.susfs_ref || 'ce00156362275b24b1f65965af32120c4ba3ad90' }}`)
+            - **LTO:** `${{ inputs.lto || 'thin' }}`
             - **Mitigations Off:** `${{ steps.build.outputs.disable_mitigations }}`
-            - **Extras:** BBR, TTL/HL, IP_SET, IPv6 NAT, TPROXY, WireGuard, Tmpfs xattr/ACL, EROFS LZMA, Android 17 QPR1 backports
+            - **Extras:** Boeffla Wakelock Blocker v1.1.0, DAMON reclaim tuned defaults, LZ4 ARM64 NEON safe dispatch, EROFS MicroLZMA retry fix, ARM64 CE/NEON crypto, WQ_POWER_EFFICIENT_DEFAULT, BBR/Westwood + `fq`/CAKE, TTL/HL, IP_SET, IPv6 NAT, TPROXY, connbytes/ah/TCPOPTSTRIP, WireGuard, Tmpfs xattr/ACL, AOSP `android12-5.10-lts` Dec 2026 cherry-picks
             - **Commit:** `${{ github.sha }}`
             - **Flashable ZIP:** `${{ steps.package.outputs.zip_name }}`
+            - **Downstream glob note:** `SukiSU-SUSFS` replaces `KSU-SUSFS` in the ZIP name; match `AnyKernel3-RealmeGT2Pro-*-SUSFS-*.zip` or `AnyKernel3-RealmeGT2Pro-*.zip`.
           files: release-assets/*

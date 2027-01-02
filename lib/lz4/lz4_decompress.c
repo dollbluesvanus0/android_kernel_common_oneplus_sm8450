@@ -911,6 +911,21 @@ LZ4_decompress_generic(const char *const src, char *const dst, int srcSize,
 int LZ4_decompress_safe(const char *source, char *dest, int compressedSize,
 			int maxDecompressedSize)
 {
+#if !defined(STATIC) && !defined(PREBOOT) && defined(__ARCH_HAS_LZ4_ACCELERATOR)
+	if (likely(compressedSize > LZ4_FAST_MARGIN &&
+		   maxDecompressedSize > LZ4_FAST_MARGIN)) {
+		uintptr_t src_addr = (uintptr_t)source;
+		uintptr_t dst_addr = (uintptr_t)dest;
+		bool non_overlapping = src_addr > dst_addr ?
+			src_addr - dst_addr >= (size_t)maxDecompressedSize :
+			dst_addr - src_addr >= (size_t)compressedSize;
+
+		if (likely(non_overlapping))
+			return (int)LZ4_arm64_decompress_safe(
+				source, dest, (size_t)compressedSize,
+				(size_t)maxDecompressedSize, false);
+	}
+#endif
 	return LZ4_decompress_generic(source, dest, compressedSize,
 				      maxDecompressedSize, decode_full_block,
 				      noDict, (BYTE *)dest, NULL, 0);
