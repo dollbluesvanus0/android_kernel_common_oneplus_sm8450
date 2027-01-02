@@ -430,6 +430,12 @@ int z_erofs_decompress(struct z_erofs_decompress_req *rq,
 	if (rq->alg == Z_EROFS_COMPRESSION_LZMA)
 		return z_erofs_lzma_decompress(rq, pagepool);
 #endif
-	return z_erofs_decompress_generic(rq, pagepool);
+#ifdef CONFIG_EROFS_FS_ZIP_ZSTD
+	if (rq->alg == Z_EROFS_COMPRESSION_ZSTD)
+		return z_erofs_zstd_decompress(rq, pagepool);
+#endif
+	if (rq->alg == Z_EROFS_COMPRESSION_LZ4)
+		return z_erofs_decompress_generic(rq, pagepool);
+	return -EOPNOTSUPP;
 }
 

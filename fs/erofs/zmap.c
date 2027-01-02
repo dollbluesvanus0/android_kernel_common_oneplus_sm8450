@@ -70,13 +70,14 @@ static int z_erofs_fill_inode_lazy(struct inode *inode)
 	vi->z_algorithmtype[0] = h->h_algorithmtype & 15;
 	vi->z_algorithmtype[1] = h->h_algorithmtype >> 4;
 
-	headnr = 0;
-	if (vi->z_algorithmtype[0] >= Z_EROFS_COMPRESSION_MAX ||
-	    vi->z_algorithmtype[++headnr] >= Z_EROFS_COMPRESSION_MAX) {
-		erofs_err(sb, "unknown HEAD%u format %u for nid %llu, please upgrade kernel",
-			  headnr + 1, vi->z_algorithmtype[headnr], vi->nid);
-		err = -EOPNOTSUPP;
-		goto unmap_done;
+	for (headnr = 0; headnr < 2; headnr++) {
+		if (vi->z_algorithmtype[headnr] >= Z_EROFS_COMPRESSION_MAX ||
+		    !(Z_EROFS_ALL_COMPR_ALGS & (1 << vi->z_algorithmtype[headnr]))) {
+			erofs_err(sb, "unknown HEAD%u format %u for nid %llu, please upgrade kernel",
+				  headnr + 1, vi->z_algorithmtype[headnr], vi->nid);
+			err = -EOPNOTSUPP;
+			goto unmap_done;
+		}
 	}
 
 	vi->z_logical_clusterbits = LOG_BLOCK_SIZE + (h->h_clusterbits & 7);
