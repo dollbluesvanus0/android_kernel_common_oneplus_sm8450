@@ -77,13 +77,14 @@ on:
         default: '835109f6cf48dbae09b68ef072bfecbf48e15064'
         type: string
       baseline_symvers_url:
-        description: 'Optional HTTPS URL to a baseline Module.symvers for strict KMI CRC regression checking'
+        description: 'Optional HTTPS URL to a baseline Module.symvers (plain or .gz); overrides committed android/kmi_baseline_symvers.gz'
         required: false
         default: ''
         type: string
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build-kernel:
@@ -589,7 +590,7 @@ jobs:
           python3 -c '
           import pathlib, re, sys
           pat = re.compile(r"\b(?:trace_printk|trace_puts|ftrace_vprintk)\s*\(")
-          files = [
+          targets = [
               "fs/susfs.c",
               "fs/proc/cmdline.c",
               "fs/proc/bootconfig.c",
@@ -597,24 +598,36 @@ jobs:
               "drivers/base/power/wakeup.c",
               "mm/damon/reclaim.c",
               "lib/lz4/lz4armv8/lz4accel.c",
+              "drivers/hid/hid-xpadneo.c",
+              "drivers/usb/gadget/function/f_mass_storage.c",
+              "drivers/usb/gadget/function/storage_common.c",
+              "drivers/net/amneziawg",
+              "fs/ntfs3",
+              "lib/zstd",
+              "lib/zlib_inflate",
+              "fs/erofs",
           ]
           hits = []
-          for rel in files:
+          scanned = 0
+          for rel in targets:
               p = pathlib.Path(rel)
-              if not p.is_file():
-                  continue
-              for idx, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                  s = line.lstrip()
-                  if s.startswith(("//", "/*", "*")):
+              candidates = sorted(p.rglob("*")) if p.is_dir() else [p]
+              for f in candidates:
+                  if not f.is_file() or f.suffix not in (".c", ".h"):
                       continue
-                  if pat.search(line):
-                      hits.append(f"{rel}:{idx}: {line.strip()}")
+                  scanned += 1
+                  for idx, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                      s = line.lstrip()
+                      if s.startswith(("//", "/*", "*")):
+                          continue
+                      if pat.search(line):
+                          hits.append(f"{f.as_posix()}:{idx}: {line.strip()}")
           if hits:
               print("ERROR: stray trace_printk call(s) found:", file=sys.stderr)
               for h in hits:
                   print("  " + h, file=sys.stderr)
               sys.exit(1)
-          print("PASS: no stray trace_printk calls in custom/patched kernel files.")
+          print(f"PASS: scanned {scanned} custom/patched kernel files; no stray trace_printk calls found.")
           '
           if [ -f out/System.map ]; then
             START_ADDR="$(awk '$3 == "__start___trace_bprintk_fmt" {print $1}' out/System.map | head -n1)"
@@ -632,18 +645,104 @@ jobs:
         working-directory: kernel_platform/common
         env:
           BASELINE_SYMVERS_URL: ${{ inputs.baseline_symvers_url || '' }}
+          LTO_MODE: ${{ inputs.lto || 'thin' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           BASELINE_PATH=""
+          CHECK_ARGS=()
           if [ -n "${BASELINE_SYMVERS_URL}" ]; then
             BASELINE_PATH="${GITHUB_WORKSPACE}/baseline-Module.symvers"
             curl -fsSL "${BASELINE_SYMVERS_URL}" -o "${BASELINE_PATH}"
+            echo "Using KMI CRC baseline from baseline_symvers_url."
+            CHECK_ARGS+=(--strict)
+          elif [ "${LTO_MODE}" = "none" ]; then
+            echo "::warning::LTO_MODE=none disables CONFIG_CFI_CLANG (alters struct module layout); skipping default KMI CRC baseline gate."
+          elif [ -f "android/kmi_baseline_symvers.gz" ]; then
+            BASELINE_PATH="android/kmi_baseline_symvers.gz"
+            echo "Using committed KMI CRC baseline: ${BASELINE_PATH}"
+            CHECK_ARGS+=(--strict)
+          elif [ -f "android/kmi_baseline.symvers" ]; then
+            BASELINE_PATH="android/kmi_baseline.symvers"
+            echo "Using committed KMI CRC baseline: ${BASELINE_PATH}"
+            CHECK_ARGS+=(--strict)
+          elif [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+            AUTO_PATH="${GITHUB_WORKSPACE}/baseline-Module.symvers"
+            if python3 - "${AUTO_PATH}" <<'PY'
+          import io, json, os, pathlib, sys, urllib.error, urllib.parse, urllib.request, zipfile
+
+          out_path = pathlib.Path(sys.argv[1])
+          repo = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          cur_run = os.environ.get("GITHUB_RUN_ID", "")
+          api_headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "sm8450-kmi-gate",
+          }
+
+          class StripAuthRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+                  if new_req is not None:
+                      old_host = urllib.parse.urlparse(req.full_url).netloc
+                      new_host = urllib.parse.urlparse(newurl).netloc
+                      if old_host != new_host:
+                          new_req.remove_header("Authorization")
+                  return new_req
+
+          opener = urllib.request.build_opener(StripAuthRedirect)
+
+          def api_json(url):
+              req = urllib.request.Request(url, headers=api_headers)
+              with opener.open(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          try:
+              runs = api_json(
+                  f"https://api.github.com/repos/{repo}/actions/workflows/build-kernel.yml/runs"
+                  "?branch=oneplus/sm8450_5.10_lts&status=success&per_page=10"
+              ).get("workflow_runs", [])
+              for run in runs:
+                  if str(run.get("id", "")) == cur_run:
+                      continue
+                  arts = api_json(run["artifacts_url"]).get("artifacts", [])
+                  for art in arts:
+                      if art.get("expired"):
+                          continue
+                      if not art.get("name", "").startswith("kernel-diagnostics-"):
+                          continue
+                      req = urllib.request.Request(art["archive_download_url"], headers=api_headers)
+                      with opener.open(req, timeout=60) as resp:
+                          blob = resp.read()
+                      with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+                          for member in zf.namelist():
+                              if pathlib.PurePosixPath(member).name == "Module.symvers":
+                                  out_path.write_bytes(zf.read(member))
+                                  print(
+                                      f"Fetched fallback KMI CRC baseline from run #{run.get('run_number')} "
+                                      f"artifact '{art['name']}'."
+                                  )
+                                  sys.exit(0)
+          except (urllib.error.URLError, OSError, KeyError, zipfile.BadZipFile) as exc:
+              print(f"::warning::Automatic KMI baseline artifact fetch skipped: {exc}")
+              sys.exit(1)
+          print("::warning::No prior kernel-diagnostics-* artifact found on oneplus/sm8450_5.10_lts.")
+          sys.exit(1)
+          PY
+            then
+              BASELINE_PATH="${AUTO_PATH}"
+              CHECK_ARGS+=(--strict --ignore-prefix ksu_ --ignore-prefix susfs_)
+            fi
           fi
           python3 scripts/check-kmi-crc.py \
             --baseline "${BASELINE_PATH}" \
             --current out/Module.symvers \
             --symbol-list android/abi_gki_aarch64_oplus \
-            --symbol-list android/abi_gki_aarch64_qcom
+            --symbol-list android/abi_gki_aarch64_qcom \
+            "${CHECK_ARGS[@]}"
 
       - name: Upload kernel diagnostics artifact
         if: always()
